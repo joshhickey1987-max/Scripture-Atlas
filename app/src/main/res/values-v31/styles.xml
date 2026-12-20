@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.Atlas" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#111E2B</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowSplashScreenBackground">#111E2B</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/atlas_icon</item>
+    </style>
+</resources>

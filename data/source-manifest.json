@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "datasets": [
+    {
+      "id": "berean-standard-bible",
+      "edition": "Third printing",
+      "url": "https://bereanbible.com/bsb.txt",
+      "license": "Public domain",
+      "licenseUrl": "https://berean.bible/licensing.htm",
+      "sha256": "2ac3af1de52d4e68261cba91d85c320b7eadc6560e830d99e591767b8ff5ca96",
+      "file": "bsb.txt"
+    },
+    {
+      "id": "crossreferences-bsb",
+      "version": "2.3",
+      "url": "https://codeload.github.com/CrossReferences-org/bible-cross-references/zip/refs/tags/v2.3",
+      "license": "CC BY 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "CrossReferences.org",
+      "sha256": "dcde7625a62618aed3f0f068beabeb884b624ba2588eaba5c9076079a70f4f9c",
+      "file": "crossrefs-v2.3.zip"
+    }
+  ]
+}

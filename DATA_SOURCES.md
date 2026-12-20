@@ -1,0 +1,26 @@
+# Data sources
+
+- Berean Standard Bible, third printing, sourced verbatim from the [publisher’s text download](https://bereanbible.com/bsb.txt). The publisher has [dedicated the text to the public domain](https://berean.bible/licensing.htm). The Holy Bible, Berean Standard Bible, BSB is produced in cooperation with Bible Hub, Discovery Bible, unfoldingWord, Bible Aquifer, OpenBible.com, and the Berean Bible Translation Committee.
+- CrossReferences.org, BSB TSV, v2.3, based on the Treasury of Scripture Knowledge. The [dataset](https://crossreferences.org/project/data/) is licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Scripture Atlas preserves anchors, normalizes reference lists into spans, validates endpoints against its installed BSB text, and removes duplicate normalized rows. The import report records zero unresolved references.
+- Historical timeline dates and context cite individual Met Museum and International Theological Commission source pages in the app. Undated biblical narratives, Gospel comparisons, and thematic entries cite the passages they describe.
+- The cross-and-open-Bible icon is original vector artwork. The sunrise cross and stained-glass chapel illustrations were generated for Scripture Atlas and are bundled offline in drawable-nodpi.
+
+For an exact rebuild, download the BSB text into data/upstream/bsb.txt and [the v2.3 archive](https://codeload.github.com/CrossReferences-org/bible-cross-references/zip/refs/tags/v2.3) into data/upstream/crossrefs-v2.3.zip. Run `python tools/import_content.py` and `python tools/verify_content.py`. The importer pins both SHA-256 values. A publisher revision requires review and a deliberate checksum change. The generated SQLite asset ships with the local project, so routine app builds do not require redownloading datasets.
+
+- The chapter audio player streams the public-domain [Berean Standard Bible Audio](https://bereanbible.com/audio/) read by Bob Souer, Barry Hays, or Jordan Scott Gilbert. It uses the [Bible Hub player](https://biblehub.com/audio/) chapter manifests and [Open Bible](https://openbible.com/audiobibles.htm) recordings when the user taps Play. The publisher dedicated the narration to [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+
+- The bundled [King James Version](https://ebible.org/find/show.php?id=eng-kjv2006) uses the eBible.org King James Authorized Version export, ID eng-kjv2006. The source notes a UK royal-prerogative exception to its public-domain status. Review UK distribution rights before release there.
+- The bundled [World English Bible](https://ebible.org/find/show.php?id=engwebp) uses the eBible.org Protestant edition, ID engwebp. The translation is public domain. World English Bible is a trademark of eBible.org.
+- To regenerate translations.db, download the BibleWorks VPL ZIPs for these editions to data/upstream and run python tools/import_translations.py. The importer verifies both SHA-256 values, all 66 books, 1,189 chapters per edition, and SQLite integrity. WEB blank verse entries remain absent. Its Romans doxology is matched to the corresponding BSB and KJV passage in verse comparison.
+
+## Upgrade datasets
+
+ASV uses eBible.org eng-asv and YLT uses engylt, both VPL ZIP exports. On November 11, 2026 the importer verified 66 books and 1,189 chapters each. ASV contains 31,086 nonempty verse records and YLT contains 31,102. Blank ASV entries are shown as absent in comparison. The script pins the ZIP SHA-256 values and generates an edition-specific FTS4 index. Use python tools/import_translations.py after placing the listed archives in data/upstream.
+
+The offline regional atlas was imported on November 11, 2026. The OpenBible.info data snapshot is pinned by SHA-256 in tools/import_atlas.py. The importer uses data/ancient.jsonl and data/modern.jsonl from the linked project and selects point associations with a dataset score of at least 650, limiting coordinate provenance to Wikidata and Wikipedia. The score is a selection threshold and is not displayed as a historical confidence claim. The importer clips Natural Earth v5.1.2 ne_50m_land.geojson to the regional extent. The result contains 372 identifications, 95 land polygons and 3,896 distinct Scripture addresses, all of which resolved against the BSB database. Read LICENSES.md for attribution and reproduction terms.
+
+## November 12 atlas and chronology expansion
+
+The same pinned OpenBible.info and Natural Earth inputs now generate 628 place identifications. The updated importer accepts point, path and polygon representative coordinates with association scores at or above 400, retaining the existing coordinate source and regional filters. Representative area and route markers are labeled approximate. Matches below the earlier selection threshold are labeled possible identifications, with the original source linked for evaluation. No new satellite imagery is bundled.
+
+New dated timeline entries link to their individual sources, including the Metropolitan Museum of Art Roman rulers and empire chronologies and USCCB notes on Ezra, Haggai, Nehemiah and 1 Maccabees. Undated accounts, biographies, themes and journey stops link to the relevant Scripture. Journey connectors show the sequence of selected stops.

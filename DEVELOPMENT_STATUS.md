@@ -1,0 +1,133 @@
+# Development status
+
+Checkpoint on November 11, 2026. The project is an active development build. The full acceptance criteria remain in PRODUCT_SPEC.md.
+
+| Feature | Status | Coverage |
+|---|---|---|
+| Native project and five destinations | VERIFIED ON DEVICE | Debug APK installed on Pixel 10 Pro XL. Rendered reader and reference navigation inspected with ADB. |
+| Branding, adaptive icon, splash, light and dark themes | IMPLEMENTED | Original compass and open-book branding. Full visual and accessibility matrix pending. |
+| Complete offline BSB | VERIFIED ON DEVICE | 66 books, 1,189 chapters and 31,102 publisher verses. Data integrity and content counts validated. The installed SQLite package was queried by the device smoke suite. |
+| Reference navigation and offline Scripture search | VERIFIED ON DEVICE | Search opened Daniel 7:13 on the Pixel. Parser and FTS checks passed. |
+| Verse tools, notes, bookmarks and highlights | IMPLEMENTED | Verse tools rendered on the Pixel. The schema migration preserved a synthetic note, highlight, and bookmark in a temporary database. Android sharing still needs UI verification. |
+| Scripture network and Find the Connection | VERIFIED ON DEVICE | 336,848 indexed anchor links, 3,969 directed book-pair aggregates, zero unresolved links. Offline graph, verse links and alternate paths. Direct and alternate paths were validated by the device smoke suite. The UI rendered Genesis to Revelation. Interactive graph controls are limited. |
+| Timeline, overlapping chronology, and Time Machine | IMPLEMENTED | Eleven curated entries, ranges and undated records. Zoom controls, horizontal scroll, and year filter. The 700 BCE filter displayed Sennacherib on the Pixel. Comprehensive chronology and map synchronization remain pending. |
+| Historical encyclopedia and people and rulers | IN PROGRESS | Selected historical context linked from timeline entries. Comprehensive profiles and source acquisition pending. |
+| Four-Gospel comparison | IMPLEMENTED | Opening verses for four parallel events with reader navigation. Full passage and side-by-side views pending. |
+| Theme tracking | IMPLEMENTED | Four curated themes with links into the BSB. |
+| Reading plans | IMPLEMENTED | Canon, New Testament, Gospels and a 365-day plan with local completion. Custom, chronological and thematic schedules pending. |
+| Personal collections and study export | IMPLEMENTED | Store saved verses in named collections and share a text export with verse references, notes, and the translation source. |
+| Audio Bible | IMPLEMENTED | Chapter play and stop via installed Android text-to-speech. Playback controls and voice checks remain. |
+| Universal search | IN PROGRESS | Verse text, book names and local notes. Other indexes and filters pending. |
+| Genealogy, historical maps and biblical journeys | NOT STARTED | Require source acquisition and data import. |
+| Prophecy and Revelation explorers | NOT STARTED | Verse links available through the cross-reference engine. |
+| Archaeology, Hebrew, Aramaic and Greek | NOT STARTED | Require separately licensed and validated datasets. |
+| Manuscripts, canon traditions and ancient writings | NOT STARTED | Full profiles and text rights review pending. |
+| Church history | IN PROGRESS | Initial Nicaea entry in the timeline. |
+| Grounded AI and AI citations | NOT STARTED | Provider selection, integration, credential configuration, and citation validation pending. |
+| Interactive quizzes and family learning | NOT STARTED | Content and experiences pending. |
+| Religious and historical art library | NOT STARTED | Original app branding is present. The art library requires licensed assets and attribution. |
+| Room, content packages and migrations | IN PROGRESS | Android SQLite separates immutable content and personal records. Versioned asset and personal schema migrations exist. Room and optional dataset updates pending. |
+| Release readiness | IN PROGRESS | Minified release build configured. Signing and full verification pending. |
+
+## Verification commands
+
+- `python tools/import_content.py` validated the pinned datasets and regenerated the SQLite package with zero unresolved cross-references.
+- `python tools/verify_content.py` passed four dataset tests.
+- `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest :app:assembleRelease` compiled the development build, unit tests, device test APK, and unsigned release successfully. All four Kotlin unit tests passed.
+- ADB installed the debug build and launched the main activity on the Pixel. The UI displayed Genesis 1 and opened Daniel 7:13 through search. The verse explorer showed Babylonian context, followed an indexed link to Psalm 8, and restored Daniel 7:13 on Android Back.
+
+- The raw ADB instrumentation run passed with code -1. It exercised installed canon counts, chapter boundaries, reference parsing and validation, Scripture search, Daniel-to-Revelation links, direct and alternate graph paths, a version-1 personal schema migration, and a collection round trip.
+- Android package inspection confirmed API 26 minimum, API 36 target, and no internet permission. An airplane-mode UI pass remains pending.
+- The debug APK SHA-256 is 176d261093a5beff6417ee21928cd98036b293ebe9196f828607175fe9462b36.
+
+- The Pixel UI rendered the Genesis to Revelation path and displayed Sennacherib’s reign when the Time Machine was set to 700 BCE.
+- The debug APK and unsigned release APK are in app/build/outputs/apk. The source snapshot is in backups/ScriptureAtlas-0.1.0-source.zip.
+
+## Resume
+
+Use the checks above as the baseline for the remaining UI and accessibility matrix. Expand sourced historical and research datasets after hardening passage state restoration and migrating the database architecture to Room. No release signing credentials or external AI configuration are present.
+
+
+## Visual refresh
+
+The refreshed debug APK includes original sunrise and stained-glass artwork, a cross-and-open-Bible adaptive icon and splash, gold-accented navigation, parchment reading surfaces, and an illustrated Bible catalog grouped by testament. The Pixel 10 Pro XL received the APK with adb install -r. The Home screen, Bible catalog, and Continue Reading into Daniel 7 rendered on the device.
+
+The Gradle debug assembly and four Kotlin unit tests passed for the refresh. The current debug APK SHA-256 is 1e39c1b05756734855f308edd7bd07c18eb2700c813b20ebd95ebc3bc044d588. The earlier unsigned release APK predates this visual refresh.
+
+## Narration and translation comparison
+
+The BSB chapter player now streams the public-domain recordings by Bob Souer, Barry Hays, and Jordan Scott Gilbert. The reader remembers the chosen narrator. The offline Android voice can read all three installed translations.
+
+The reader now switches among BSB, KJV, and WEB. Tapping a verse and choosing Compare translations shows its readings together, with alternate numbering shown for the WEB Romans doxology. The reader remembers the selected edition. BSB remains the source for keyword search, cross-reference excerpts, and study exports. NIV requires publisher licensing.
+
+The debug build and ten JVM tests passed. The added translation import validated 1,189 chapters for each edition. The Pixel instrumentation suite passed translation lookups, missing WEB verse handling, the Romans numbering match, and existing database regressions. The updated debug APK SHA-256 is 7d86162d4e29fb4a234ac4e2753c1f660cea77071ce8a4978c6bf495d20faa83.
+The Pixel UI rendered the KJV reader and all three Genesis 1:1 comparison readings. Barry Hays and Jordan Scott Gilbert both started playback and paused successfully.
+
+## November 11, 2026 application upgrade
+
+Baseline Gradle assembly and unit-test task succeeded with cached results. The baseline APK matched SHA-256 7d86162d4e29fb4a234ac4e2753c1f660cea77071ce8a4978c6bf495d20faa83. The pre-upgrade source archive was verified to contain the wrapper and translation database. See UPGRADE_SPEC.md for full scope.
+
+| Feature | Status | Verified scope and continuation |
+|---|---|---|
+| Five installed editions and search | VERIFIED ON DEVICE | ASV and YLT added to BSB, KJV and WEB. Instrumentation queried all five edition indexes. Edition download management and licensed copyrighted editions are pending. |
+| Comparison Studio | TESTED | Single verse, within-chapter ranges and chapter rows, optional word highlighting, edition inclusion and ordering, open/copy/share, tablet columns. Unit tests cover token alignment and known alternate numbering. |
+| Timeline 2.0 | TESTED | Full-screen viewport, date jump, pinch/pan, five tracks, source-linked details and year overlap. Unit tests cover range overlap. Book composition, broader chronology and multi-track selection remain pending. |
+| Connections 2.0 | TESTED | Full-screen canonical network, curved weighted edges, focused selection, pan/zoom/reset, searchable book pickers and accessible list. Device instrumentation passed the existing indexed paths. Verse-to-verse path search and additional verified relationship classes are pending. |
+| Biblical Atlas | VERIFIED ON DEVICE | Device instrumentation opened the offline map package and verified a linked Jerusalem address. Includes Natural Earth vector basemap, searchable locations, clustered markers, testament filters and saved places. Historical and satellite layers are pending. |
+| Journeys | TESTED | Paul in Macedonia and Greece includes seven Acts stops and a schematic connector. Host validation confirmed each stop exists in the bundled atlas. Remaining routes and timed tour playback are pending. |
+| People and archaeology | IMPLEMENTED | Ten linked profiles and three sourced artifact entries. Broader genealogy trees, dated lifetimes and large evidence corpus remain pending. |
+| Advanced research and learning | NOT STARTED | Continue with licensed language and manuscript sources, then prophecy, canon, Enoch, church history, interactive learning, and authorized AI. Existing Gospel harmony and themes remain available. |
+| Copyrighted translation import | BLOCKED | No verified authorization for a standalone NIV download or app import. See LICENSES.md for publisher links and the other copyrighted editions. |
+
+Gradle assembly, 13 JVM tests and the instrumentation APK build passed. The original dataset suite passed four tests and the upgrade dataset suite passed two. Pixel install succeeded with adb install -r. The instrumented database suite reported code -1 and passed alternate edition lookups, edition search, atlas asset loading, reference checks, graph paths, personal schema migration and collection round trip.
+
+Debug APK SHA-256 3261be0ed59cf311f13e1e7830fa447979feb7d6b3c7caa5ff43db30a0e72149. The unsigned release APK from the earlier checkpoint predates this upgrade.
+
+### Physical UI checks
+
+Passed on the Pixel 10 Pro XL: Genesis 1:1 comparison with difference controls, open KJV and return to BSB, Jerusalem search and selection, Genesis-to-Revelation path and graph zoom, Daniel-to-Revelation selection and opening a verified verse with selection restored on Back, Paul timeline search and profile, and journey stop navigation to Acts 16 with Neapolis restored on Back. The app process reported no AndroidRuntime or ScriptureAtlas errors during the log check. The tablet, large-font, TalkBack and airplane-mode matrices remain unexecuted.
+
+### Continuation point
+
+Continue from backups/ScriptureAtlas-0.1.0-exploration-upgrade-source.zip. Expand the shared history and geography models next, starting with book narrative versus composition tracks, sourced historical overlays and additional journeys. Then continue the people, research, library and AI stages in UPGRADE_SPEC.md. Keep the previously verified baseline archive as a separate recovery point.
+
+## November 12, 2026 usability and content update
+
+Baseline recovery archive: backups/ScriptureAtlas-0.1.0-exploration-upgrade-source.zip.
+
+- Implemented centered headings and shortcuts, Title Case labels, clearer selected navigation, larger clickable rows and responsive controls. Scripture quotations retain the source wording and casing.
+- Timeline chart gives overlapping records separate rows, clips drawing to the chart, allows vertical scrolling around gestures, reveals selected details, and provides BCE/CE entry, era shortcuts, earlier/later controls and a list view. It now has 43 records including undated biblical narratives and separately sourced historical dates and estimates.
+- Atlas search offers quick results above the map. Clusters open a choice of locations, place details have a return to map control, and projection fits both portrait and wider viewports. The updated offline atlas contains 628 location identifications. Approximate and possible identifications are labeled. Five mapped journeys have Scripture-linked stops and schematic lines.
+- People of Scripture now has 43 searchable profiles and testament filters. Biblical Themes now has a searchable directory of 20 topics and linked passages.
+- Built the debug and instrumentation APKs. All 15 JVM tests and six host dataset tests passed. The Pixel install and instrumentation suite passed, including validation of the new profile references, relationships, themes, timeline passages, all five journeys and map assets.
+- Debug APK SHA-256: ef687c35d10c8b65ca1f120bc48a57b6cc325d1aff5c84e0bae8c4a709bacb7e.
+
+The final capitalization pass was rebuilt and installed. The Pixel smoke suite passed again and the refreshed Home screen rendered. The wireless connection dropped during the first interactive run. After reconnection the phone stopped exposing the app controls to UI Automator, so the full gesture and accessibility walkthrough remains pending. The current source checkpoint is backups/ScriptureAtlas-0.1.0-usability-and-content-source.zip.
+
+### Follow-up Pixel UI Verification
+
+With the device unlocked, verified opening Sennacherib’s details and returning to the timeline, using the First Century shortcut, and searching for and opening Nehemiah’s First Term. Verified searching the atlas for Jerusalem, opening its identification card, returning to the map, choosing Paul’s Voyage to Rome, and advancing to Puteoli. The device went offline during a follow-up attempt to open the journey passage. Pinch gestures, large-text and TalkBack are still pending.
+
+## November 12, 2026 release audit and candidate
+
+Candidate 1.0.0-rc1, version code 2. Source recovery points are `backups/ScriptureAtlas-0.1.0-usability-and-content-source.zip` and `backups/ScriptureAtlas-1.0.0-rc1-source.zip`.
+
+- Saved the navigation history across Activity recreation and consolidated Back handling. Canonical links from the home, study, library, reader and exploration screens now map to the current edition's verse numbering. Search clears stale results when a query or edition changes.
+- Added centered chapter headings, larger verse targets, wrapping reader and comparison controls, scrollable settings, and visible save errors. Added an About screen with source attribution and a privacy disclosure. Recorded audio pauses or cancels buffering when backgrounded, and device speech stops.
+- Reused timeline rows for records with enough horizontal separation to keep individual tap targets. Centered year labels and prevented them from colliding. Grouped map markers by distance to keep adjacent bubbles apart, with the selected place as its group's anchor. Added unit tests for both cases.
+- Enabled resource shrinking, added the themed launcher icon for Android 13 and later, disabled cleartext connections, and explicitly excluded app storage from Android 12+ backup and device transfer.
+- Ran `gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest :app:assembleRelease :app:bundleRelease :app:lintRelease --console=plain`. The final run succeeded. All 17 JVM tests passed. Release lint reported 0 errors and 21 warnings, including dependency and toolchain advisories and a warning on the fallback launcher icon.
+- Ran `python tools/verify_content.py` and `python tools/verify_upgrade.py`. All six dataset tests passed. Inspected the unsigned APK manifest for application ID, API levels, version, and permissions. Verified that the AAB contains the Scripture, translation, and atlas assets.
+- Installed the debug candidate on the Pixel 10 Pro XL with `adb install -r`. Home rendered. The on-device `AtlasSmoke` run reported PASS and instrumentation code -1. Installed a QA-only copy of the optimized APK in place using the existing debug certificate. The optimized app launched and stayed running. The debug instrumentation runner failed against that optimized build at a Kotlin runtime class removed by R8, so the passing smoke suite applies to the debug candidate.
+- On the optimized audit build before the final timeline and map polish, verified Settings, the privacy disclosure and source list, Genesis 1:1 comparison, and opening KJV. Increased Android font scale from 1.0 to 1.30, verified the passage and edition survived Activity recreation, and confirmed Back restored BSB. Restored the original font scale. Also opened the timeline, atlas, and journey picker.
+- On the final debug candidate, reran the full smoke suite successfully after the last layout fixes. Verified the timeline renders, the First Century preset leaves the chart visible, and the atlas renders with distinct markers. Tapped a numbered map marker to open the two-place group for Spain and Tarshish.
+- Installed the final optimized candidate in place for QA with the debug certificate. Verified the package reports version 1.0.0-rc1, code 2. Tapped the 70 CE event marker, opened the Destruction of Jerusalem and Its Temple details, and followed View on Map to Jerusalem's identification and Scripture links.
+- On the final optimized candidate, started the default recorded narrator, left the app with Android Home, and reopened it. The control changed from Pause Narration to Resume Narration, confirming playback was paused.
+
+| Artifact | SHA-256 |
+|---|---|
+| Debug APK | `a9a14179a03efde897fd4d995bff6210743713fe48cb595e785b50469b8d99f5` |
+| Unsigned release APK | `a6170ac16e143953e11f0dfd1bbb3c7b57dd70a6632445b10c91c57a6337404b` |
+| Unsigned release AAB | `59c8b452288a8a28a39c97517636bbf0a534388b635100f8e5ecd5266520b245` |
+
+The full TalkBack, tablet, landscape, airplane-mode, alternate narrator, offline voice, and Play-signed test matrix is pending. Production signing, public privacy policy hosting, store declarations, and any required Play closed test are pending. See RELEASE_READINESS.md for the launch sequence. No store upload or publication took place.

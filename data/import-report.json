@@ -1,0 +1,14 @@
+{
+  "counts": {
+    "book": 66,
+    "chapter": 1189,
+    "verse": 31102,
+    "cross_reference": 336848,
+    "book_connection": 3969
+  },
+  "unresolved": [],
+  "sha256": {
+    "bsb": "2ac3af1de52d4e68261cba91d85c320b7eadc6560e830d99e591767b8ff5ca96",
+    "crossrefs": "dcde7625a62618aed3f0f068beabeb884b624ba2588eaba5c9076079a70f4f9c"
+  }
+}

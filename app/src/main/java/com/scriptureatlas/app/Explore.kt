@@ -1,0 +1,259 @@
+package com.scriptureatlas.app
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun Explore(page: String, bible: Scripture, select: (String) -> Unit, open: (Address) -> Unit, back: () -> Unit) {
+    when {
+        page == "Connections" -> ImmersiveExplore(back) { Connections(bible, open) }
+        page.startsWith("Timeline") -> ImmersiveExplore(back) { TimelineStudio(bible, open, select, page.substringAfter('/', "")) }
+        page.startsWith("Biblical Atlas") -> ImmersiveExplore(back) {
+            BiblicalAtlas(bible, page.substringAfter('/', "").ifBlank { null }, open)
+        }
+        page.startsWith("Archaeology") -> Archaeology(page.substringAfter('/', ""), bible, select, open)
+        page.startsWith("People") -> PeopleExplorer(page.substringAfter('/', ""), bible, select, open)
+        page == "Themes" -> ThemeTracker(bible, open)
+        page == "Gospel harmony" -> Harmony(bible, open)
+        else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
+            CenteredHeading("Explore")
+            Entry("Biblical Atlas", "Search places and follow journeys through Scripture") { select("Biblical Atlas") }
+            Entry("Archaeology", "Museum records and related passages") { select("Archaeology") }
+            Entry("People of Scripture", "Profiles, family ties and documented encounters") { select("People") }
+            Entry("Themes", "Trace a theme across Scripture") { select("Themes") }
+            Entry("Timeline", "Events and overlapping periods") { select("Timeline") }
+            Entry("Connections", "Verse links and paths between books") { select("Connections") }
+            Entry("Gospel Harmony", "Parallel accounts from the four Gospels") { select("Gospel harmony") }
+        }
+    }
+}
+
+internal data class HistoryEvent(val name: String, val start: Int?, val end: Int?, val description: String,
+    val passages: List<String>, val source: String? = null, val track: HistoryTrack = HistoryTrack.EVENTS,
+    val dating: String = "Approximate or Narrative", val place: String? = null, val person: String? = null) {
+    fun includes(year: Int) = start != null && end != null && year in start..end
+    fun date() = when {
+        start == null || end == null -> "Undated"
+        start == end -> yearLabel(start)
+        else -> yearLabel(start) + "–" + yearLabel(end)
+    }
+}
+
+internal fun yearLabel(year: Int) = if (year <= 0) (1 - year).toString() + " BCE" else year.toString() + " CE"
+
+private const val levant = "https://www.metmuseum.org/pt/toah/ht/04/wae"
+private const val assyria = "https://www.metmuseum.org/exhibitions/listings/2014/assyria-to-iberia/blog/posts/sennacherib-and-jerusalem"
+internal val historyEvents = listOf(
+    HistoryEvent("Creation", null, null, "Genesis opens with the account of creation.", listOf("Genesis 1:1")),
+    HistoryEvent("Exodus Traditions", null, null, "The historical chronology of Israel’s departure from Egypt is disputed.",
+        listOf("Exodus 12:31", "Exodus 14:21")),
+    HistoryEvent("Job’s Setting", null, null, "The book places Job in the land of Uz and supplies no calendar date.", listOf("Job 1:1")),
+    HistoryEvent("Assyria Captures Samaria", -721, -720, "Assyria took the northern kingdom’s capital and deported part of its population.",
+        listOf("2 Kings 17:6"), levant),
+    HistoryEvent("Sennacherib’s Reign", -704, -680, "Kings, Isaiah and Chronicles describe the Assyrian crisis from Judah’s perspective.",
+        listOf("2 Kings 18:13", "Isaiah 36:1", "2 Chronicles 32:1"), assyria, HistoryTrack.RULERS),
+    HistoryEvent("Assyrian Campaign in Judah", -700, -700, "Sennacherib attacked Judah and captured Lachish.",
+        listOf("2 Kings 18:13", "Isaiah 36:1", "2 Chronicles 32:9"), assyria),
+    HistoryEvent("Neo-Babylonian Empire", -611, -538, "Daniel 7 situates its vision in the reign of Belshazzar. The period shown is the empire’s approximate span.",
+        listOf("Daniel 7:1", "Daniel 5:1", "2 Kings 24:1"),
+        "https://resources.metmuseum.org/resources/metpublications/pdf/Assyria_to_Iberia_Art_and_Culture_in_the_Iron_Age.pdf", HistoryTrack.EMPIRES),
+    HistoryEvent("Jerusalem Falls to Babylon", -586, -585, "Babylon’s army captured Jerusalem and destroyed the Temple.",
+        listOf("2 Kings 25:8", "Jeremiah 52:12", "2 Chronicles 36:19"), levant, place = "Jerusalem"),
+    HistoryEvent("Cyrus Takes Babylon", -538, -538, "Cyrus took Babylon in 539 BCE. Ezra opens with a proclamation about rebuilding the Temple.",
+        listOf("Ezra 1:1", "2 Chronicles 36:22", "Isaiah 45:1"),
+        "https://www.metmuseum.org/de/perspectives/cyrus-and-the-judean-diaspora"),
+    HistoryEvent("Achaemenid Rule in the Region", -538, -330, "Ezra, Haggai and Zechariah situate the Temple rebuilding in the Persian period.",
+        listOf("Ezra 5:1", "Haggai 1:1", "Zechariah 1:1"), levant, HistoryTrack.EMPIRES),
+    HistoryEvent("David’s Reign", -999, -959, "One published chronology places David around 1000–960 BCE. The extent of the early monarchy remains debated.",
+        listOf("2 Samuel 5:4"), "https://resources.metmuseum.org/resources/metpublications/pdf/Assyrian_Reliefs_and_Ivories_in_The_Metropolitan_Museum_of_Art_Palace_Reliefs_of_Assurnasirpal_II_an.pdf",
+        HistoryTrack.RULERS, "Approximate Chronology", "Jerusalem", "David"),
+    HistoryEvent("Tiberius Reigns", 14, 37, "Luke places the opening of John the Baptist’s ministry in Tiberius’s fifteenth year.",
+        listOf("Luke 3:1"), "https://www.metmuseum.org/it/toah/ht/05/eust", HistoryTrack.RULERS, "Documented Reign"),
+    HistoryEvent("Paul in Macedonia and Greece", 49, 52, "Acts traces Paul’s travels through Macedonia and Greece. The range is an approximate period of activity, not a lifetime.",
+        listOf("Acts 16:11", "Acts 17:1", "Acts 18:1"), "https://bible.usccb.org/bible/1thessalonians/0",
+        HistoryTrack.PEOPLE, "Estimated Activity", "journey", "Paul"),
+    HistoryEvent("Paul at Corinth", 50, 52, "Acts describes Paul’s stay with Aquila and Priscilla and his appearance before Gallio.",
+        listOf("Acts 18:1", "Acts 18:12"), "https://bible.usccb.org/bible/acts/18",
+        HistoryTrack.JOURNEYS, "Approximate Date", "Corinth", "Paul"),
+    HistoryEvent("Destruction of Jerusalem and Its Temple", 70, 70, "Roman troops under Titus took Jerusalem and destroyed the Second Temple.",
+        emptyList(), "https://www.metmuseum.org/it/toah/ht/05/eust", dating = "Documented Event", place = "Jerusalem"),
+    HistoryEvent("Council of Nicaea", 325, 325, "The council formulated a creed addressing disputes about the relationship of the Son to the Father.",
+        emptyList(), "https://www.vatican.va/roman_curia/congregations/cfaith/cti_documents/rc_cti_doc_20250403_1700-nicea_en.html"),
+    HistoryEvent("The Flood Account", null, null, "Genesis describes Noah, the ark and the covenant that follows the flood.",
+        listOf("Genesis 6:13", "Genesis 9:9"), null, HistoryTrack.EVENTS, "Biblical Narrative", null, "Noah"),
+    HistoryEvent("Call of Abraham", null, null, "Genesis recounts Abram’s call and his journey to Canaan.",
+        listOf("Genesis 12:1", "Genesis 12:5"), null, HistoryTrack.JOURNEYS, "Biblical Narrative", null, "Abraham"),
+    HistoryEvent("Birth of Isaac", null, null, "Genesis presents Isaac’s birth as the fulfillment of a promise to Abraham and Sarah.",
+        listOf("Genesis 21:2", "Genesis 21:3"), null, HistoryTrack.EVENTS, "Biblical Narrative", null, "Isaac"),
+    HistoryEvent("Jacob Returns to Canaan", null, null, "Genesis describes Jacob leaving Laban and later meeting Esau.",
+        listOf("Genesis 31:17", "Genesis 33:4"), null, HistoryTrack.JOURNEYS, "Biblical Narrative", null, "Jacob"),
+    HistoryEvent("Joseph and His Family in Egypt", null, null, "Genesis recounts Joseph identifying himself and inviting his family to settle in Egypt.",
+        listOf("Genesis 45:4", "Genesis 46:5"), null, HistoryTrack.PEOPLE, "Biblical Narrative", null, "Joseph of Egypt"),
+    HistoryEvent("Israel at Sinai", null, null, "Exodus places the covenant and the giving of the commandments at Sinai.",
+        listOf("Exodus 19:1", "Exodus 20:1"), null, HistoryTrack.EVENTS, "Biblical Narrative", null, "Moses"),
+    HistoryEvent("Crossing the Jordan", null, null, "Joshua describes Israel crossing the Jordan into Canaan.",
+        listOf("Joshua 3:17", "Joshua 4:19"), null, HistoryTrack.EVENTS, "Biblical Narrative", null, "Joshua"),
+    HistoryEvent("Ruth and Naomi in Bethlehem", null, null, "Ruth follows Naomi to Bethlehem, where the book introduces Boaz.",
+        listOf("Ruth 1:19", "Ruth 2:1"), null, HistoryTrack.PEOPLE, "Biblical Narrative", "Bethlehem 1", "Ruth"),
+    HistoryEvent("Samuel Anoints Saul", null, null, "Samuel anoints Saul before Saul is publicly recognized as king.",
+        listOf("1 Samuel 10:1", "1 Samuel 11:15"), null, HistoryTrack.RULERS, "Biblical Narrative", null, "Saul, King of Israel"),
+    HistoryEvent("Solomon’s Reign", -959, -929, "One published chronology places Solomon’s reign around 960–930 BCE. Kings associates his reign with building the Temple.",
+        listOf("1 Kings 2:12", "1 Kings 6:1"), "https://resources.metmuseum.org/resources/metpublications/pdf/Assyrian_Reliefs_and_Ivories_in_The_Metropolitan_Museum_of_Art_Palace_Reliefs_of_Assurnasirpal_II_an.pdf", HistoryTrack.RULERS, "Approximate Chronology", "Jerusalem", "Solomon"),
+    HistoryEvent("Elijah at Mount Carmel", null, null, "Kings describes Elijah’s confrontation with the prophets of Baal.",
+        listOf("1 Kings 18:19", "1 Kings 18:39"), null, HistoryTrack.PEOPLE, "Biblical Narrative", null, "Elijah"),
+    HistoryEvent("Jehoiachin Taken to Babylon", -596, -596, "Kings recounts the surrender of Jerusalem and the deportation of Jehoiachin and others.",
+        listOf("2 Kings 24:12", "2 Kings 24:15"), "https://www.metmuseum.org/es/perspectives/cyrus-and-the-judean-diaspora", HistoryTrack.EVENTS, "Historical Chronology", "Jerusalem", null),
+    HistoryEvent("Temple Work Resumes", -519, -514, "Ezra associates the restoration with Darius’s reign. Haggai and Zechariah encourage the builders.",
+        listOf("Ezra 5:1", "Ezra 6:15", "Haggai 2:18"), "https://bible.usccb.org/bible/ezra/4", HistoryTrack.EVENTS, "Approximate Chronology", "Jerusalem", null),
+    HistoryEvent("Nehemiah’s First Term", -444, -431, "Nehemiah says he served as governor of Judah from Artaxerxes’s twentieth to his thirty-second year.",
+        listOf("Nehemiah 5:14", "Nehemiah 6:15"), "https://bible.usccb.org/bible/nehemiah/0", HistoryTrack.PEOPLE, "Historical Chronology", "Jerusalem", "Nehemiah"),
+    HistoryEvent("Temple Rededication", -163, -163, "The Temple was rededicated during the Maccabean revolt. John later mentions the Feast of Dedication in Jerusalem.",
+        listOf("John 10:22"), "https://bible.usccb.org/bible/1maccabees/6", HistoryTrack.EVENTS, "Historical Chronology", "Jerusalem", null),
+    HistoryEvent("Herod the Great’s Reign", -36, -3, "Matthew places the birth of Jesus during the reign of Herod the Great.",
+        listOf("Matthew 2:1"), "https://resources.metmuseum.org/resources/metpublications/pdf/The_World_between_Empires_Art_and_Identity_in_the_Ancient_Middle_East.pdf", HistoryTrack.RULERS, "Documented Reign", "Jerusalem", null),
+    HistoryEvent("Augustus and the Roman Principate", -26, 14, "Augustus received his title in 27 BCE. Luke names Caesar Augustus in the birth narrative.",
+        listOf("Luke 2:1"), "https://www.metmuseum.org/it/toah/hd/roru/hd_roru.htm", HistoryTrack.RULERS, "Documented Reign", "Rome", null),
+    HistoryEvent("Julio-Claudian Dynasty", -26, 68, "The line from Augustus through Nero ruled the Roman Empire across much of the period described in the Gospels and Acts.",
+        listOf("Luke 2:1", "Luke 3:1", "Acts 18:2"), "https://www.metmuseum.org/it/essays/the-roman-empire-27-b-c-393-a-d", HistoryTrack.EMPIRES, "Documented Period", "Rome", null),
+    HistoryEvent("Claudius’s Reign", 41, 54, "Acts names Claudius in connection with a famine and with Aquila and Priscilla’s departure from Italy.",
+        listOf("Acts 11:28", "Acts 18:2"), "https://www.metmuseum.org/it/toah/hd/roru/hd_roru.htm", HistoryTrack.RULERS, "Documented Reign", "Rome", null),
+    HistoryEvent("Flavian Dynasty", 69, 96, "The Flavian dynasty began with Vespasian. Titus captured Jerusalem in 70 CE and later succeeded Vespasian.",
+        listOf(), "https://www.metmuseum.org/it/toah/hd/roru/hd_roru.htm", HistoryTrack.EMPIRES, "Documented Period", "Rome", null),
+    HistoryEvent("John the Baptist’s Ministry", null, null, "Luke dates the beginning of John’s ministry relative to the reign of Tiberius. The Gospels describe John baptizing Jesus.",
+        listOf("Luke 3:1", "Luke 3:3", "Matthew 3:13"), "https://bible.usccb.org/bible/luke/3", HistoryTrack.PEOPLE, "Relative Gospel Chronology", null, "John the Baptist"),
+    HistoryEvent("Jesus’ Early Years", null, null, "Luke’s birth narrative names Nazareth, Bethlehem and Jerusalem.",
+        listOf("Luke 2:4", "Luke 2:22", "Luke 2:39"), null, HistoryTrack.JOURNEYS, "Biblical Narrative", "journey-childhood", "Jesus Christ"),
+    HistoryEvent("Crucifixion and Resurrection Accounts", null, null, "The Gospels recount Jesus’ crucifixion and the discovery of the empty tomb.",
+        listOf("Mark 15:25", "Luke 23:33", "Luke 24:6"), null, HistoryTrack.EVENTS, "Biblical Narrative", "Jerusalem", "Jesus Christ"),
+    HistoryEvent("Pentecost", null, null, "Acts describes the disciples receiving the Holy Spirit and Peter addressing the crowd.",
+        listOf("Acts 2:1", "Acts 2:14"), null, HistoryTrack.EVENTS, "Biblical Narrative", "Jerusalem", "Peter"),
+    HistoryEvent("Peter Visits Joppa and Caesarea", null, null, "Acts describes Peter visiting Joppa and then traveling to the household of Cornelius in Caesarea.",
+        listOf("Acts 9:38", "Acts 10:24"), null, HistoryTrack.JOURNEYS, "Biblical Narrative", "journey-peter", "Peter"),
+    HistoryEvent("Paul and Barnabas Travel to Cyprus", null, null, "Acts describes Paul and Barnabas departing through Seleucia and traveling across Cyprus before reaching Perga.",
+        listOf("Acts 13:4", "Acts 13:5", "Acts 13:13"), "https://bible.usccb.org/bible/acts/13", HistoryTrack.JOURNEYS, "Biblical Narrative", "journey-cyprus", "Paul"),
+    HistoryEvent("Paul’s Voyage to Rome", null, null, "Acts recounts a shipwreck near Malta and the later journey to Rome.",
+        listOf("Acts 28:1", "Acts 28:13", "Acts 28:16"), "https://bible.usccb.org/bible/acts/0", HistoryTrack.JOURNEYS, "Biblical Narrative", "journey-rome", "Paul")
+)
+
+@Composable
+private fun Connections(bible: Scripture, open: (Address) -> Unit) {
+    var from by rememberSaveable { mutableIntStateOf(1) }
+    var to by rememberSaveable { mutableIntStateOf(66) }
+    var alternate by rememberSaveable { mutableStateOf(false) }
+    var path by remember { mutableStateOf(emptyList<Connection>()) }
+    var samples by remember { mutableStateOf(emptyList<Reference>()) }
+    var neighbors by remember { mutableStateOf(emptyList<Connection>()) }
+    var ready by remember { mutableStateOf(false) }
+    val uri = LocalUriHandler.current
+    LaunchedEffect(from, to, alternate) {
+        ready = false
+        val result = withContext(Dispatchers.IO) {
+            val edges = bible.connectionPath(from, to, alternate)
+            val links = edges.flatMap { bible.examples(it.source, it.target).take(5) }
+            Triple(edges, links, bible.connections.filter { it.source == from && it.target != from })
+        }
+        path = result.first
+        samples = result.second
+        neighbors = result.third
+        ready = true
+    }
+    LazyColumn(contentPadding = PaddingValues(20.dp)) {
+        item {
+            CenteredHeading("Scripture Connections")
+            TextButton(onClick = { uri.openUri("https://crossreferences.org/project/data/") }) {
+                Text("CrossReferences.org · BSB v2.3 · CC BY 4.0")
+            }
+            Row {
+                Picker("From", bible.books, from, Modifier.weight(1f)) { from = it }
+                Picker("To", bible.books, to, Modifier.weight(1f)) { to = it }
+            }
+            BookNetwork(bible.books, neighbors, path, from, to) { from = it }
+            FilterChip(alternate, { alternate = !alternate }, label = { Text("Exclude Direct Connection") })
+            if (!ready) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else if (from == to) Text("Select two different books.")
+            else if (path.isEmpty()) Text("No matching path.")
+            else Text((listOf(from) + path.map { it.target }).joinToString(" → ") { bible.books[it - 1].name })
+        }
+        if (ready) {
+            items(samples) {
+                Column(Modifier.padding(vertical = 8.dp)) {
+                    Text(it.anchor, style = MaterialTheme.typography.labelMedium)
+                    Row(Modifier.fillMaxWidth()) {
+                        TextButton(onClick = { open(it.origin.address) }, modifier = Modifier.weight(1f)) {
+                            Text(bible.label(it.origin.address))
+                        }
+                        TextButton(onClick = { open(it.first.address) }, modifier = Modifier.weight(1f)) {
+                            Text(referenceLabel(bible, it))
+                        }
+                    }
+                    Text(it.first.text)
+                }
+                HorizontalDivider()
+            }
+            item { Heading("Connected Books") }
+            items(neighbors, key = { it.target }) {
+                Entry(bible.books[it.target - 1].name, it.count.toString() + " indexed anchor links") { to = it.target }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Picker(label: String, books: List<Book>, selected: Int, modifier: Modifier, choose: (Int) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    Box(modifier) {
+        TextButton(onClick = { expanded = true }) { Text(label + " · " + books[selected - 1].name) }
+        DropdownMenu(expanded, { expanded = false }, modifier = Modifier.heightIn(max = 400.dp)) {
+            OutlinedTextField(query, { query = it }, label = { Text("Find a Book") }, singleLine = true, modifier = Modifier.width(220.dp))
+            books.filter { it.name.contains(query.trim(), true) }.forEach { book -> DropdownMenuItem(text = { Text(book.name) }, onClick = {
+                choose(book.id)
+                query = ""
+                expanded = false
+            }) }
+        }
+    }
+}
+
+private val harmony = linkedMapOf(
+    "Feeding the five thousand" to listOf("Matthew 14:13", "Mark 6:30", "Luke 9:10", "John 6:1"),
+    "Triumphal entry" to listOf("Matthew 21:1", "Mark 11:1", "Luke 19:28", "John 12:12"),
+    "Crucifixion" to listOf("Matthew 27:32", "Mark 15:21", "Luke 23:26", "John 19:16"),
+    "Resurrection morning" to listOf("Matthew 28:1", "Mark 16:1", "Luke 24:1", "John 20:1")
+)
+
+@Composable
+private fun Harmony(bible: Scripture, open: (Address) -> Unit) {
+    var selected by rememberSaveable { mutableStateOf(harmony.keys.first()) }
+    val verses = remember(selected) { harmony.getValue(selected).mapNotNull { bible.resolve(it)?.let(bible::verse) } }
+    LazyColumn(contentPadding = PaddingValues(20.dp)) {
+        item {
+            CenteredHeading("Gospel Harmony")
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                harmony.keys.forEach { FilterChip(it == selected, { selected = it }, label = { Text(it) }) }
+            }
+            Text("Opening Verses for Each Account")
+        }
+        items(verses, key = { it.id }) { Entry(bible.label(it.address), it.text) { open(it.address) } }
+    }
+}
+
+@Composable
+private fun ImmersiveExplore(back: () -> Unit, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        TextButton(onClick = back, modifier = Modifier.padding(horizontal = 8.dp)) { Text("‹ Back") }
+        Box(Modifier.weight(1f)) { content() }
+    }
+}

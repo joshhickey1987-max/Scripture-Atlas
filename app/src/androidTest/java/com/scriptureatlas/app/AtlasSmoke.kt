@@ -1,0 +1,93 @@
+package com.scriptureatlas.app
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.os.Bundle
+
+class AtlasSmoke : Instrumentation() {
+    override fun onCreate(arguments: Bundle?) {
+        super.onCreate(arguments)
+        start()
+    }
+
+    override fun onStart() {
+        val report = Bundle()
+        try {
+            val bible = Scripture.open(targetContext)
+            val genesis = Address(1, 1, 1)
+            check(bible.verse(genesis, Translation.ASV)?.text?.contains("heavens and the earth") == true)
+            check(bible.verse(genesis, Translation.YLT)?.text?.contains("preparing") == true)
+            for (edition in Translation.entries) {
+                check(bible.search("earth", edition).any { it.address == genesis })
+            }
+            val atlas = AtlasContent.load(targetContext)
+            check(atlas.land.isNotEmpty() && atlas.places.size == 628)
+            val profileNames = profiles.map { it.name }.toSet()
+            check(profiles.size == profileNames.size)
+            for (profile in profiles) {
+                check(profile.passages.all { bible.resolve(it) != null }) { profile.name }
+                check(profile.relationships.all { it.person in profileNames && bible.resolve(it.passage) != null }) { profile.name }
+            }
+            for (theme in themes) check(theme.passages.all { bible.resolve(it) != null }) { theme.title }
+            for (record in historyEvents) {
+                check(record.passages.all { bible.resolve(it) != null }) { record.name }
+                check(record.person == null || record.person in profileNames) { record.name }
+            }
+            for (journey in atlasJourneys) {
+                check(journey.stops.all { stop ->
+                    atlas.places.any { it.name == stop.name } && bible.resolve(stop.passage) != null
+                }) { journey.title }
+            }
+            check(atlas.places.any { it.name == "Jerusalem" && it.refs.any { ref -> bible.verse(ref) != null } })
+            check(bible.verse(genesis, Translation.KJV)?.text?.contains("the heaven and the earth") == true)
+            check(bible.verse(genesis, Translation.WEB)?.text?.contains("the heavens and the earth") == true)
+            check(bible.verse(Address(44, 8, 37), Translation.WEB) == null)
+            val doxology = comparisonAddress(Address(45, 16, 25), Translation.WEB)
+            check(bible.verse(doxology, Translation.WEB)?.text?.contains("my Good News") == true)
+            check(bible.books.size == 66 && bible.books.sumOf { it.chapters } == 1189)
+            check(bible.books.first().name == "Genesis" && bible.books.last().name == "Revelation")
+            check(bible.resolve("1 Cor 13") == Address(46, 13))
+            check(bible.resolve("John 3:999") == null)
+            check(bible.adjacent(Address(39, 4), 1) == Address(40, 1))
+            check(bible.adjacent(Address(40, 1), -1) == Address(39, 4))
+            check(bible.adjacent(Address(1, 1), -1) == null)
+            check(bible.adjacent(Address(66, 22), 1) == null)
+            val address = checkNotNull(bible.resolve("Dan 7:13"))
+            val verse = checkNotNull(bible.verse(address))
+            check(bible.search("son of man").isNotEmpty())
+            check(bible.references(verse).any { it.first.address.book == 66 })
+            check(bible.connections.sumOf { it.count } == 336848)
+            val direct = bible.connectionPath(1, 66)
+            val alternate = bible.connectionPath(1, 66, omitDirect = true)
+            check(direct.size == 1 && alternate.size > 1)
+            check(direct.all { bible.examples(it.source, it.target).isNotEmpty() })
+
+            val databaseFile = java.io.File.createTempFile("atlas-smoke-", ".db", targetContext.cacheDir)
+            val sample = SavedVerse(address, bookmarked = true, highlighted = true, note = "Instrumentation")
+            android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(databaseFile, null).use { legacy ->
+                legacy.execSQL("""CREATE TABLE saved(book INTEGER NOT NULL, chapter INTEGER NOT NULL,
+                    verse INTEGER NOT NULL, bookmark INTEGER NOT NULL, highlight INTEGER NOT NULL,
+                    note TEXT NOT NULL, PRIMARY KEY(book,chapter,verse))""")
+                legacy.execSQL("INSERT INTO saved VALUES (27,7,13,1,1,'Instrumentation')")
+                legacy.version = 1
+            }
+            StudyLibrary(targetContext, databaseFile.absolutePath).use {
+                check(it.all() == listOf(sample))
+                it.createCollection("Daniel and Revelation")
+                val id = it.collections().single().id
+                it.setCollectionPassage(id, address, true)
+                check(it.collectionPassages(id) == listOf(address))
+                it.setCollectionPassage(id, address, false)
+                check(it.collectionPassages(id).isEmpty())
+                it.save(sample.copy(bookmarked = false, highlighted = false, note = ""))
+                check(it.all().isEmpty())
+            }
+
+            report.putString("stream", "\nPASS: translations, canon, reference resolution, navigation, search, cross-references, paths, personal database migration and collection round trip\n")
+            finish(Activity.RESULT_OK, report)
+        } catch (failure: Throwable) {
+            report.putString("stream", "\nFAIL: " + failure.stackTraceToString())
+            finish(Activity.RESULT_CANCELED, report)
+        }
+    }
+}
