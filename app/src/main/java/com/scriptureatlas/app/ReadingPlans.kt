@@ -12,12 +12,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 private enum class Plan(val title: String, val books: IntRange, val year: Boolean = false) {
     CANON("Genesis to Revelation", 1..66),
     TESTAMENT("New Testament", 40..66),
     GOSPELS("Four Gospels", 40..43),
-    YEAR("Bible in one year", 1..66, true)
+    YEAR("Bible in One Year", 1..66, true)
 }
 
 @Composable
@@ -25,6 +26,8 @@ internal fun ReadingPlans(bible: Scripture, open: (Address) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("reading_plans", 0) }
     var plan by rememberSaveable { mutableStateOf(Plan.CANON) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val chapters = remember(plan, bible) {
         bible.books.filter { it.id in plan.books }.flatMap { book ->
             (1..book.chapters).map { chapter -> Address(book.id, chapter) }
@@ -36,14 +39,24 @@ internal fun ReadingPlans(bible: Scripture, open: (Address) -> Unit) {
         } else chapters.map(::listOf)
     }
     var completed by remember(plan) { mutableStateOf(prefs.getStringSet(plan.name, emptySet()).orEmpty().toSet()) }
-    LazyColumn(contentPadding = PaddingValues(20.dp)) {
+    val nextUnread = remember(readings.size, completed) {
+        (0 until readings.size).firstOrNull { it.toString() !in completed }
+    }
+    LazyColumn(state = listState, contentPadding = PaddingValues(20.dp)) {
         item {
             Heading("Reading Plans")
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Plan.entries.forEach { FilterChip(plan == it, { plan = it }, label = { Text(it.title) }) }
             }
-            Text(completed.size.toString() + " of " + readings.size + " readings complete")
-            LinearProgressIndicator(progress = { completed.size.toFloat() / readings.size },
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(completed.size.toString() + " of " + readings.size + " readings complete")
+                if (nextUnread != null && nextUnread > 0) {
+                    TextButton(onClick = {
+                        scope.launch { listState.animateScrollToItem(nextUnread + 1) }
+                    }) { Text("Jump to Next Unread") }
+                }
+            }
+            LinearProgressIndicator(progress = { completed.size.toFloat() / readings.size.coerceAtLeast(1) },
                 modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp))
         }
         items(readings.size) { index ->

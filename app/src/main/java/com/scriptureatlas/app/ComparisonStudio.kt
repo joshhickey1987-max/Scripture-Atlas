@@ -48,8 +48,13 @@ internal fun changedWords(reference: String, candidate: String): List<IntRange> 
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun ComparisonStudio(bible: Scripture, address: Address, dismiss: () -> Unit,
-                              open: (Address, Translation) -> Unit) {
+internal fun ComparisonStudio(
+    bible: Scripture,
+    address: Address,
+    dismiss: () -> Unit,
+    initialEndVerse: Int? = null,
+    open: (Address, Translation) -> Unit
+) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("comparison", 0) }
     val clipboard = LocalClipboardManager.current
@@ -64,11 +69,25 @@ internal fun ComparisonStudio(bible: Scripture, address: Address, dismiss: () ->
     var highlight by remember { mutableStateOf(prefs.getBoolean("highlight", false)) }
     var info by remember { mutableStateOf(false) }
     val first = address.verse ?: 1
-    var start by rememberSaveable(address) { mutableStateOf(first.toString()) }
-    var end by rememberSaveable(address) { mutableStateOf(first.toString()) }
-    var mode by rememberSaveable(address) { mutableStateOf("Verse") }
-    val canonicalVerses = remember(bible, address.book, address.chapter) { bible.chapter(address) }
-    val numbers = canonicalVerses.mapNotNull { it.address.verse }
+    val initialLast = initialEndVerse?.takeIf { it >= first } ?: first
+    var start by rememberSaveable(address, initialEndVerse) { mutableStateOf(first.toString()) }
+    var end by rememberSaveable(address, initialEndVerse) { mutableStateOf(initialLast.toString()) }
+    var mode by rememberSaveable(address, initialEndVerse) {
+        mutableStateOf(if (initialEndVerse != null && initialEndVerse > first) "Range" else "Verse")
+    }
+    val readings by produceState<Map<Translation, Map<Address, Verse>>?>(null, bible, address.book, address.chapter) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            Translation.entries.associateWith { edition ->
+                val chapter = bible.chapter(address, edition)
+                val adjacent = if (edition == Translation.WEB && address.book == 45 && address.chapter == 16)
+                    bible.chapter(address.copy(chapter = 14), edition).filter { it.address.verse in 24..26 } else emptyList()
+                (chapter + adjacent).associateBy { canonicalComparisonAddress(it.address, edition) }
+            }
+        }
+    }
+    val numbers = remember(readings) {
+        readings?.get(Translation.BSB)?.keys?.mapNotNull { it.verse }?.sorted().orEmpty()
+    }
     val firstNumber = start.toIntOrNull()
     val lastNumber = end.toIntOrNull()
     val verses = when (mode) {
@@ -78,14 +97,7 @@ internal fun ComparisonStudio(bible: Scripture, address: Address, dismiss: () ->
         else -> listOf(first)
     }
     val visible = order.filter { it.name in editions }
-    val readings = remember(bible, address.book, address.chapter) {
-        Translation.entries.associateWith { edition ->
-            val chapter = bible.chapter(address, edition)
-            val adjacent = if (edition == Translation.WEB && address.book == 45 && address.chapter == 16)
-                bible.chapter(address.copy(chapter = 14), edition).filter { it.address.verse in 24..26 } else emptyList()
-            (chapter + adjacent).associateBy { canonicalComparisonAddress(it.address, edition) }
-        }
-    }
+    val baselineEdition = visible.firstOrNull() ?: Translation.BSB
 
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -95,6 +107,7 @@ internal fun ComparisonStudio(bible: Scripture, address: Address, dismiss: () ->
             }) { padding ->
                 BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
                     val wide = maxWidth >= 840.dp
+                    val loadedReadings = readings
                     LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         item {
                             Heading(bible.label(address))
@@ -126,8 +139,10 @@ internal fun ComparisonStudio(bible: Scripture, address: Address, dismiss: () ->
                                 }, label = { Text("Highlight Differences") })
                                 TextButton(onClick = { info = !info }) { Text("Editions & Order") }
                             }
-                            if (highlight) Text("Gold marks words without a match in BSB’s word sequence. Capitalization and punctuation are ignored.",
-                                style = MaterialTheme.typography.bodySmall)
+                            if (highlight) Text(
+                                "Gold marks words without a match in ${baselineEdition.name}’s word sequence. Capitalization and punctuation are ignored.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
                             if (info) for ((index, edition) in order.withIndex()) {
                                 Row {
                                     Text(edition.title + " · " + edition.edition, Modifier.weight(1f))
@@ -137,29 +152,32 @@ internal fun ComparisonStudio(bible: Scripture, address: Address, dismiss: () ->
                                     }) { Text("Move Up") }
                                 }
                             }
-                            if (verses.isEmpty()) Text("Enter a verse range within this chapter.")
+                            if (loadedReadings == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            else if (verses.isEmpty()) Text("Enter a verse range within this chapter.")
                         }
-                        items(verses, key = { it }) { number ->
-                            val target = address.copy(verse = number)
-                            val base = readings[Translation.BSB]?.get(target)?.text
-                            if (mode != "Verse") Text(bible.label(target), style = MaterialTheme.typography.titleMedium)
-                            val cards: @Composable (Translation, Modifier) -> Unit = { edition, modifier ->
-                                val reading = readings[edition]?.get(target)
-                                val copy = reading?.let { bible.label(it.address) + " (" + edition.name + ")\n" + it.text }
-                                ComparisonCard(edition, reading, target, bible, if (highlight && edition != Translation.BSB) base else null,
-                                    modifier, { reading?.let { open(it.address, edition) } },
-                                    { copy?.let { clipboard.setText(AnnotatedString(it)) } },
-                                    { copy?.let {
-                                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, it)
-                                        }, null))
-                                    } })
-                            }
-                            if (wide) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                visible.forEach { cards(it, Modifier.weight(1f)) }
-                            } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                visible.forEach { cards(it, Modifier.fillMaxWidth()) }
+                        if (loadedReadings != null) {
+                            items(verses, key = { it }) { number ->
+                                val target = address.copy(verse = number)
+                                val base = loadedReadings[baselineEdition]?.get(target)?.text
+                                if (mode != "Verse") Text(bible.label(target), style = MaterialTheme.typography.titleMedium)
+                                val cards: @Composable (Translation, Modifier) -> Unit = { edition, modifier ->
+                                    val reading = loadedReadings[edition]?.get(target)
+                                    val copy = reading?.let { bible.label(it.address) + " (" + edition.name + ")\n" + it.text }
+                                    ComparisonCard(edition, reading, target, bible, if (highlight && edition != baselineEdition) base else null,
+                                        modifier, { reading?.let { open(it.address, edition) } },
+                                        { copy?.let { clipboard.setText(AnnotatedString(it)) } },
+                                        { copy?.let {
+                                            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, it)
+                                            }, null))
+                                        } })
+                                }
+                                if (wide) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    visible.forEach { cards(it, Modifier.weight(1f)) }
+                                } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    visible.forEach { cards(it, Modifier.fillMaxWidth()) }
+                                }
                             }
                         }
                     }

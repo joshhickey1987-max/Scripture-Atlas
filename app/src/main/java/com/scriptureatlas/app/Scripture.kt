@@ -8,6 +8,7 @@ import java.util.Locale
 
 data class Book(val id: Int, val name: String, val abbreviation: String, val chapters: Int)
 data class Address(val book: Int, val chapter: Int, val verse: Int? = null)
+data class VerseRange(val start: Address, val endVerse: Int? = null)
 data class Verse(val id: Int, val address: Address, val text: String)
 data class Reference(val first: Verse, val last: Verse, val anchor: String, val origin: Verse)
 data class Connection(val source: Int, val target: Int, val count: Int)
@@ -40,6 +41,17 @@ class ReferenceParser(books: List<Book>) {
         val verse = if (verseText.isEmpty()) null else verseText.toIntOrNull()?.takeIf { it > 0 } ?: return null
         return Address(book.id, chapter, verse)
     }
+
+    fun parseRange(text: String): VerseRange? {
+        val match = Regex("^(.+?[a-z.])\\s*(\\d+)(?:\\s*:\\s*(\\d+)(?:\\s*[-–]\\s*(\\d+))?)?$", RegexOption.IGNORE_CASE)
+            .matchEntire(text.trim()) ?: return null
+        val (name, chapterText, startText, endText) = match.destructured
+        val book = aliases[normalize(name)] ?: return null
+        val chapter = chapterText.toIntOrNull()?.takeIf { it in 1..book.chapters } ?: return null
+        val startVerse = if (startText.isEmpty()) null else startText.toIntOrNull()?.takeIf { it > 0 } ?: return null
+        val endVerse = if (endText.isEmpty()) null else endText.toIntOrNull()?.takeIf { startVerse != null && it >= startVerse } ?: return null
+        return VerseRange(Address(book.id, chapter, startVerse), endVerse)
+    }
 }
 
 class Scripture private constructor(private val database: SQLiteDatabase, private val translations: Translations) {
@@ -56,13 +68,21 @@ class Scripture private constructor(private val database: SQLiteDatabase, privat
     fun label(address: Address): String = books[address.book - 1].name + " " + address.chapter +
         (address.verse?.let { ":$it" } ?: "")
 
+    fun rangeLabel(range: VerseRange): String = label(range.start) +
+        (range.endVerse?.takeIf { it != range.start.verse }?.let { "–$it" } ?: "")
+
     fun chapter(address: Address, version: Translation = Translation.BSB): List<Verse> = if (version != Translation.BSB) translations.chapter(address, version) else query(
         "SELECT id,book,chapter,number,text FROM verse WHERE book=? AND chapter=? ORDER BY number",
         address.book.toString(), address.chapter.toString(), mapper = { readVerse() }
     )
 
-    fun verse(address: Address, version: Translation = Translation.BSB): Verse? = chapter(address, version).firstOrNull {
-        it.address.verse == (address.verse ?: 1)
+    fun verse(address: Address, version: Translation = Translation.BSB): Verse? {
+        val number = address.verse ?: 1
+        if (version != Translation.BSB) return translations.verse(address.copy(verse = number), version)
+        return query(
+            "SELECT id,book,chapter,number,text FROM verse WHERE book=? AND chapter=? AND number=? LIMIT 1",
+            address.book.toString(), address.chapter.toString(), number.toString(), mapper = { readVerse() }
+        ).firstOrNull()
     }
 
     fun resolve(text: String): Address? = parser.parse(text)?.takeIf { verse(it) != null }
@@ -131,12 +151,18 @@ class Scripture private constructor(private val database: SQLiteDatabase, privat
 
         private fun load(context: Context): Scripture {
             val file = File(context.filesDir, "scripture-v2.db")
+            File(context.filesDir, "scripture-v1.db").takeIf { it.exists() }?.delete()
             if (!file.exists()) {
                 val temp = File(context.filesDir, "scripture-install.tmp")
-                context.assets.open("scripture.db").use { source ->
-                    temp.outputStream().use { output -> source.copyTo(output) }
+                try {
+                    context.assets.open("scripture.db").use { source ->
+                        temp.outputStream().use { output -> source.copyTo(output) }
+                    }
+                    check(temp.renameTo(file)) { "Could not install the offline Bible" }
+                } catch (failure: Exception) {
+                    temp.delete()
+                    throw failure
                 }
-                check(temp.renameTo(file)) { "Could not install the offline Bible" }
             }
             return Scripture(SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY), Translations.open(context))
         }

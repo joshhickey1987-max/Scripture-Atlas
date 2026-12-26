@@ -171,16 +171,27 @@ internal fun PeopleExplorer(name: String, bible: Scripture, navigate: (String) -
                 for (place in profile.places) TextButton(onClick = { navigate("Biblical Atlas/" + place) }) {
                     Text(place + " on the map")
                 }
+                val personEvents = historyEvents.filter { it.person.equals(profile.name, true) }
+                val primaryBookId = bible.parser.parse(profile.passages.first())?.book
+                if (personEvents.isNotEmpty()) {
+                    TextButton(onClick = { navigate("Timeline/" + profile.name) }) { Text(profile.name + " on the Timeline") }
+                } else if (primaryBookId != null) {
+                    TextButton(onClick = { navigate("Timeline/book:" + primaryBookId) }) { Text("See Era on the Timeline") }
+                } else {
+                    TextButton(onClick = { navigate("Timeline") }) { Text("Open Biblical Timeline") }
+                }
                 if (profile.name == "Paul") {
-                    TextButton(onClick = { navigate("Timeline/Paul") }) { Text("Paul’s Activity Timeline") }
                     TextButton(onClick = { navigate("Biblical Atlas/journey") }) { Text("Explore Paul’s Journey") }
                     TextButton(onClick = { uri.openUri("https://bible.usccb.org/bible/acts/0") }) { Text("Historical Reading · Acts") }
                 } else if (profile.name == "David") {
-                    TextButton(onClick = { navigate("Timeline/David") }) { Text("David’s Reign on the Timeline") }
                     TextButton(onClick = { navigate("Archaeology/Tel Dan Stele") }) { Text("Tel Dan Stele") }
-                } else TextButton(onClick = { navigate("Timeline") }) { Text("Open Biblical Timeline") }
+                } else if (profile.name == "Hezekiah") {
+                    TextButton(onClick = { navigate("Archaeology/Sennacherib Prism") }) { Text("Sennacherib Prism") }
+                } else if (profile.name == "Ezra") {
+                    TextButton(onClick = { navigate("Archaeology/Cyrus Cylinder") }) { Text("Cyrus Cylinder") }
+                }
                 if (profile.relationships.isNotEmpty()) {
-                    Heading(if (profile.name in listOf("Paul", "Barnabas", "Silas", "Timothy", "Peter"))
+                    Heading(if (profile.name in listOf("Paul", "Barnabas", "Silas", "Timothy", "Peter", "Lydia"))
                         "Documented encounters and relationships" else "Family relationships")
                 }
             }

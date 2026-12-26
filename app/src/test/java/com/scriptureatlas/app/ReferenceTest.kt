@@ -22,6 +22,14 @@ class ReferenceTest {
         }
     }
 
+    @Test fun parsesSingleAndMultiVerseRanges() {
+        assertEquals(VerseRange(Address(43, 3, 16), 18), parser.parseRange("John 3:16-18"))
+        assertEquals(VerseRange(Address(43, 3, 16), 18), parser.parseRange("Jn 3:16–18"))
+        assertEquals(VerseRange(Address(1, 1, 1), null), parser.parseRange("Genesis 1:1"))
+        assertEquals(VerseRange(Address(19, 23, null), null), parser.parseRange("Psalm 23"))
+        assertNull(parser.parseRange("John 3:18-16"))
+    }
+
     @Test fun formatsEraBoundaryWithoutYearZero() {
         assertEquals("1 BCE", yearLabel(0))
         assertEquals("1 CE", yearLabel(1))

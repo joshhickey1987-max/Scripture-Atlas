@@ -175,8 +175,9 @@ private fun Connections(bible: Scripture, open: (Address) -> Unit) {
             TextButton(onClick = { uri.openUri("https://crossreferences.org/project/data/") }) {
                 Text("CrossReferences.org · BSB v2.3 · CC BY 4.0")
             }
-            Row {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Picker("From", bible.books, from, Modifier.weight(1f)) { from = it }
+                TextButton(onClick = { val prev = from; from = to; to = prev }) { Text("⇄") }
                 Picker("To", bible.books, to, Modifier.weight(1f)) { to = it }
             }
             BookNetwork(bible.books, neighbors, path, from, to) { from = it }
@@ -227,24 +228,33 @@ private fun Picker(label: String, books: List<Book>, selected: Int, modifier: Mo
     }
 }
 
-private val harmony = linkedMapOf(
-    "Feeding the five thousand" to listOf("Matthew 14:13", "Mark 6:30", "Luke 9:10", "John 6:1"),
-    "Triumphal entry" to listOf("Matthew 21:1", "Mark 11:1", "Luke 19:28", "John 12:12"),
+internal val harmony = linkedMapOf(
+    "Baptism of Jesus" to listOf("Matthew 3:13", "Mark 1:9", "Luke 3:21", "John 1:32"),
+    "Calming the Storm" to listOf("Matthew 8:23", "Mark 4:35", "Luke 8:22"),
+    "Feeding the Five Thousand" to listOf("Matthew 14:13", "Mark 6:30", "Luke 9:10", "John 6:1"),
+    "Peter’s Confession" to listOf("Matthew 16:13", "Mark 8:27", "Luke 9:18", "John 6:68"),
+    "Transfiguration" to listOf("Matthew 17:1", "Mark 9:2", "Luke 9:28"),
+    "Triumphal Entry" to listOf("Matthew 21:1", "Mark 11:1", "Luke 19:28", "John 12:12"),
+    "Last Supper" to listOf("Matthew 26:26", "Mark 14:22", "Luke 22:19", "John 13:1"),
     "Crucifixion" to listOf("Matthew 27:32", "Mark 15:21", "Luke 23:26", "John 19:16"),
-    "Resurrection morning" to listOf("Matthew 28:1", "Mark 16:1", "Luke 24:1", "John 20:1")
+    "Resurrection Morning" to listOf("Matthew 28:1", "Mark 16:1", "Luke 24:1", "John 20:1")
 )
 
 @Composable
 private fun Harmony(bible: Scripture, open: (Address) -> Unit) {
     var selected by rememberSaveable { mutableStateOf(harmony.keys.first()) }
-    val verses = remember(selected) { harmony.getValue(selected).mapNotNull { bible.resolve(it)?.let(bible::verse) } }
-    LazyColumn(contentPadding = PaddingValues(20.dp)) {
+    val verses by produceState(emptyList<Verse>(), selected) {
+        value = withContext(Dispatchers.IO) {
+            harmony.getValue(selected).mapNotNull { bible.resolve(it)?.let(bible::verse) }
+        }
+    }
+    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item {
             CenteredHeading("Gospel Harmony")
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 harmony.keys.forEach { FilterChip(it == selected, { selected = it }, label = { Text(it) }) }
             }
-            Text("Opening Verses for Each Account")
+            Text("Opening Verses for Each Parallel Account", style = MaterialTheme.typography.labelLarge)
         }
         items(verses, key = { it.id }) { Entry(bible.label(it.address), it.text) { open(it.address) } }
     }

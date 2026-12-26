@@ -40,7 +40,33 @@ class StudyLibrary internal constructor(context: Context, databaseName: String) 
 
     fun createCollection(title: String) {
         require(title.isNotBlank())
-        writableDatabase.execSQL("INSERT OR IGNORE INTO research_collection(title) VALUES (?)", arrayOf(title))
+        writableDatabase.execSQL("INSERT OR IGNORE INTO research_collection(title) VALUES (?)", arrayOf(title.trim()))
+    }
+
+    fun renameCollection(id: Long, title: String): Boolean {
+        val clean = title.trim()
+        require(clean.isNotBlank())
+        val exists = readableDatabase.rawQuery(
+            "SELECT 1 FROM research_collection WHERE title=? COLLATE NOCASE AND id!=? LIMIT 1",
+            arrayOf(clean, id.toString())
+        ).use { it.moveToFirst() }
+        if (exists) return false
+        val values = ContentValues().apply { put("title", clean) }
+        return writableDatabase.update("research_collection", values, "id=?", arrayOf(id.toString())) > 0
+    }
+
+    fun deleteCollection(id: Long) {
+        writableDatabase.delete("research_collection", "id=?", arrayOf(id.toString()))
+    }
+
+    fun collectionsContaining(address: Address): Set<Long> {
+        val verse = address.verse ?: return emptySet()
+        return readableDatabase.rawQuery(
+            "SELECT collection FROM collection_passage WHERE book=? AND chapter=? AND verse=?",
+            arrayOf(address.book.toString(), address.chapter.toString(), verse.toString())
+        ).use { cursor ->
+            buildSet { while (cursor.moveToNext()) add(cursor.getLong(0)) }
+        }
     }
 
     fun collectionPassages(collection: Long): List<Address> =

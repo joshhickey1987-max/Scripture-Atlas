@@ -10,6 +10,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,6 +30,8 @@ import androidx.compose.ui.unit.sp
 internal val atlasInk = Color(0xFF111E2B)
 internal val atlasGold = Color(0xFFF1C989)
 internal val atlasIvory = Color(0xFFFFF2DA)
+internal val atlasForest = Color(0xFF244739)
+internal val atlasTerracotta = Color(0xFFAA6548)
 
 internal enum class Tab(val label: String, @DrawableRes val icon: Int) {
     HOME("Home", R.drawable.ic_home),
@@ -93,14 +97,26 @@ internal fun ArtworkHeader(@DrawableRes art: Int, minHeight: Int, content: @Comp
     }
 }
 
+private val dailyScriptureChoices = listOf(
+    Address(1, 1, 1), Address(5, 6, 5), Address(6, 1, 9), Address(19, 19, 1),
+    Address(19, 23, 1), Address(19, 27, 1), Address(19, 46, 1), Address(19, 103, 8),
+    Address(19, 119, 105), Address(19, 121, 1), Address(20, 3, 5), Address(23, 40, 31),
+    Address(23, 41, 10), Address(24, 29, 11), Address(25, 3, 22), Address(33, 6, 8),
+    Address(40, 5, 14), Address(40, 6, 33), Address(40, 11, 28), Address(43, 1, 14),
+    Address(43, 3, 16), Address(43, 8, 12), Address(43, 14, 27), Address(45, 8, 28),
+    Address(45, 12, 2), Address(47, 5, 17), Address(49, 2, 8), Address(50, 4, 6),
+    Address(58, 11, 1), Address(66, 21, 5)
+)
+
 @Composable
 internal fun Home(
     bible: Scripture, address: Address, open: (Address) -> Unit,
     browse: () -> Unit, search: () -> Unit, plans: () -> Unit, explore: (String) -> Unit, openDaily: (Address) -> Unit
 ) {
-    val daily = remember(bible) {
-        val choices = listOf(Address(19, 23, 1), Address(43, 3, 16), Address(45, 8, 28), Address(19, 119, 105))
-        bible.verse(choices[Math.floorMod(java.time.LocalDate.now().toEpochDay(), choices.size)])
+    val daily by androidx.compose.runtime.produceState<Verse?>(null, bible) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            bible.verse(dailyScriptureChoices[Math.floorMod(java.time.LocalDate.now().toEpochDay(), dailyScriptureChoices.size)])
+        }
     }
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
         item {
@@ -121,7 +137,7 @@ internal fun Home(
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
                     Icon(painterResource(R.drawable.ic_search), contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                    Text("Search Scripture")
+                    Text("Search Scripture, Places, People & Notes")
                 }
             }
         }
@@ -148,11 +164,11 @@ internal fun Home(
                     Shortcut("Reading Plans", R.drawable.ic_calendar, Modifier.weight(1f), plans)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Shortcut("Timeline", R.drawable.ic_calendar, Modifier.weight(1f)) { explore("Timeline") }
+                    Shortcut("Timeline", R.drawable.ic_timeline, Modifier.weight(1f)) { explore("Timeline") }
                     Shortcut("Connections", R.drawable.atlas_emblem, Modifier.weight(1f)) { explore("Connections") }
                 }
-                Entry("Biblical Atlas", "Find places and follow journeys through Scripture") { explore("Biblical Atlas") }
-                Entry("Gospel Harmony", "Compare accounts across the four Gospels") { explore("Gospel harmony") }
+                Entry("Biblical Atlas", "Aerial & parchment maps with 628 places and guided journeys") { explore("Biblical Atlas") }
+                Entry("Gospel Harmony", "Compare parallel accounts across the four Gospels") { explore("Gospel harmony") }
             }
         }
     }

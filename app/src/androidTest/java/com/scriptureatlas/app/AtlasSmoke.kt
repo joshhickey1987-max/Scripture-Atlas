@@ -38,6 +38,12 @@ class AtlasSmoke : Instrumentation() {
                     atlas.places.any { it.name == stop.name } && bible.resolve(stop.passage) != null
                 }) { journey.title }
             }
+            for (entry in bookChronologies) {
+                check(entry.place == null || atlas.places.any { it.name == entry.place }) { "Missing place ${entry.place}" }
+            }
+            for ((title, refs) in harmony) {
+                check(refs.all { bible.resolve(it) != null }) { title }
+            }
             check(atlas.places.any { it.name == "Jerusalem" && it.refs.any { ref -> bible.verse(ref) != null } })
             check(bible.verse(genesis, Translation.KJV)?.text?.contains("the heaven and the earth") == true)
             check(bible.verse(genesis, Translation.WEB)?.text?.contains("the heavens and the earth") == true)
@@ -75,15 +81,25 @@ class AtlasSmoke : Instrumentation() {
                 check(it.all() == listOf(sample))
                 it.createCollection("Daniel and Revelation")
                 val id = it.collections().single().id
+                check(it.renameCollection(id, "Prophecy Study"))
+                check(it.collections().single().title == "Prophecy Study")
                 it.setCollectionPassage(id, address, true)
+                check(id in it.collectionsContaining(address))
                 check(it.collectionPassages(id) == listOf(address))
+                val serialized = PersonalBackup.serialize(
+                    PersonalBackupData(listOf(sample), listOf(BackupCollection("Prophecy Study", listOf(address))), setOf("Jerusalem"), mapOf("CANON" to setOf("0")))
+                )
+                val parsed = PersonalBackup.parse(serialized)
+                check(parsed.savedVerses == listOf(sample) && parsed.collections.single().title == "Prophecy Study")
                 it.setCollectionPassage(id, address, false)
                 check(it.collectionPassages(id).isEmpty())
+                it.deleteCollection(id)
+                check(it.collections().isEmpty())
                 it.save(sample.copy(bookmarked = false, highlighted = false, note = ""))
                 check(it.all().isEmpty())
             }
 
-            report.putString("stream", "\nPASS: translations, canon, reference resolution, navigation, search, cross-references, paths, personal database migration and collection round trip\n")
+            report.putString("stream", "\nPASS: translations, canon, chronology, harmony, reference resolution, navigation, search, cross-references, paths, personal database migration, backup and collection round trip\n")
             finish(Activity.RESULT_OK, report)
         } catch (failure: Throwable) {
             report.putString("stream", "\nFAIL: " + failure.stackTraceToString())

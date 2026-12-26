@@ -17,6 +17,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -39,7 +41,31 @@ internal fun BookNetwork(books: List<Book>, links: List<Connection>, path: List<
     }
     val measurer = rememberTextMeasurer(cacheSize = 66)
     val onChoose by rememberUpdatedState(choose)
+    val fromName = books.getOrNull(from - 1)?.name.orEmpty()
+    val toName = books.getOrNull(to - 1)?.name.orEmpty()
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+    ) {
+        listOf(
+            "Old Testament" to Color(0xFFACC3A0),
+            "New Testament" to Color(0xFF89BCC6),
+            "Selected Path" to atlasGold
+        ).forEach { (label, tint) ->
+            Row(
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(Modifier.size(8.dp).clip(androidx.compose.foundation.shape.CircleShape).background(tint))
+                Text(label, style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
     Canvas(Modifier.fillMaxWidth().height(345.dp).clip(RoundedCornerShape(18.dp)).background(atlasInk)
+        .semantics {
+            contentDescription = "Circular Scripture connections wheel highlighting path from $fromName to $toName across 66 books. Use the From and To pickers or Connected Books list below for accessible navigation."
+        }
         .pointerInput(zoom, panX, panY, books) {
             detectTapGestures { point ->
                 val center = Offset(size.width / 2f + panX, size.height / 2f + panY)

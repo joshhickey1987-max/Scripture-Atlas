@@ -33,6 +33,17 @@ internal class Translations private constructor(private val database: SQLiteData
         }
     }
 
+    fun verse(address: Address, version: Translation): Verse? {
+        val number = address.verse ?: 1
+        return database.rawQuery(
+            "SELECT verse,text FROM reading WHERE version=? AND book=? AND chapter=? AND verse=? LIMIT 1",
+            arrayOf(version.name, address.book.toString(), address.chapter.toString(), number.toString())
+        ).use { cursor ->
+            if (cursor.moveToFirst()) Verse(cursor.getInt(0), address.copy(verse = cursor.getInt(0)), cursor.getString(1))
+            else null
+        }
+    }
+
     fun search(terms: String, version: Translation): List<Verse> = database.rawQuery(
         "SELECT docid,book,chapter,verse,text FROM reading_search WHERE reading_search MATCH ? ORDER BY docid LIMIT 150",
         arrayOf("version:" + version.name + " " + terms)
@@ -47,12 +58,18 @@ internal class Translations private constructor(private val database: SQLiteData
     companion object {
         fun open(context: Context): Translations {
             val file = File(context.filesDir, "translations-v2.db")
+            File(context.filesDir, "translations-v1.db").takeIf { it.exists() }?.delete()
             if (!file.exists()) {
                 val temporary = File(context.filesDir, "translations-install.tmp")
-                context.assets.open("translations.db").use { source ->
-                    temporary.outputStream().use { source.copyTo(it) }
+                try {
+                    context.assets.open("translations.db").use { source ->
+                        temporary.outputStream().use { source.copyTo(it) }
+                    }
+                    check(temporary.renameTo(file)) { "Could not install offline translations" }
+                } catch (failure: Exception) {
+                    temporary.delete()
+                    throw failure
                 }
-                check(temporary.renameTo(file)) { "Could not install offline translations" }
             }
             return Translations(SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY))
         }

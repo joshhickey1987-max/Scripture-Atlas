@@ -131,3 +131,29 @@ Candidate 1.0.0-rc1, version code 2. Source recovery points are `backups/Scriptu
 | Unsigned release AAB | `59c8b452288a8a28a39c97517636bbf0a534388b635100f8e5ecd5266520b245` |
 
 The full TalkBack, tablet, landscape, airplane-mode, alternate narrator, offline voice, and Play-signed test matrix is pending. Production signing, public privacy policy hosting, store declarations, and any required Play closed test are pending. See RELEASE_READINESS.md for the launch sequence. No store upload or publication took place.
+
+## December 26, 2026 aerial atlas, 66-book timeline, on-device AI, and polish update
+
+Baseline git checkpoint: `fcfd31d`.
+
+- **Biblical Atlas aerial & hybrid views (`AtlasTiles.kt`, `BiblicalAtlas.kt`)**: Added `Parchment | Aerial | Hybrid` map layer selector using EOX Sentinel-2 Cloudless (`s2cloudless_3857`, CC BY 4.0) with Web Mercator tile projection, memory + disk tile caching, automatic offline Parchment fallback, *Then & Now* blend slider, compact floating `+ / − / Reset` controls, TalkBack semantics, and animated **Play Tour** playback for all five journeys. Updated attribution and privacy disclosures in `AboutAtlas.kt`, `LICENSES.md`, and `PRIVACY_POLICY.md`.
+- **66-Book Chronological Alignment & readable Timeline (`BookChronology.kt`, `TimelineStudio.kt`, `PeopleExplorer.kt`)**: Added a 66-book *Books in Time* era alignment board covering all 7 biblical eras with color-coded category bars, honest dating/setting notes, *Happening Alongside* cross-book links, and verified Atlas place links. Upgraded the *Events & Overlap* chart with larger legible year ticks, alternating lanes, inline labeled event pills, a color legend, and era-grouped event cards. Linked all 43 people profiles dynamically to their timeline events or eras.
+- **On-Device Study Guide (`OnDeviceGuide.kt`, `app/build.gradle.kts`)**: Integrated Google ML Kit GenAI Prompt API (`com.google.mlkit:genai-prompt:1.0.0`) running Gemini Nano locally via Android AICore with zero API keys or cloud credits. Grounded prompts strictly in the active verse, book chronology, and indexed cross-references; automatically hidden on unsupported devices.
+- **Reader, Search, Audio, Library & Performance (`MainActivity.kt`, `Scripture.kt`, `Translations.kt`, `StudyLibrary.kt`, `PersonalBackup.kt`, `ChapterAudio.kt`, `RecordedChapter.kt`, `ComparisonStudio.kt`, `ReadingPlans.kt`, `Collections.kt`, `AtlasDesign.kt`, `BookNetwork.kt`, `Explore.kt`)**:
+  - Replaced full-chapter lookups in `Scripture.verse` / `Translations.verse` with direct single-verse SQL queries and moved Reader, Comparison Studio, Home, Gospel Harmony, Collections, and Library queries off the main thread.
+  - Added Deep Forest Green / Terracotta parchment palette accents, `System / Light / Dark` theme mode, Reader *"In Time"* era pill, tappable chapter header grid, bookmark/note verse indicators, accurate chapter progress bar, cleaner grouped `VerseSheet` actions with Copy snackbar and direct `+ Collection` assignment, and rotation-safe dialog state.
+  - Upgraded Search to Universal Search (`All`, `Scripture`, `Places`, `People`, `Timeline`, `Themes`, `Notes`) with 150 ms debounce and multi-verse range parsing (`John 3:16-18`).
+  - Added `AudioFocus`, headphone-unplug pause (`ACTION_AUDIO_BECOMING_NOISY`), playback speed (`0.85×–1.5×`) + seek bar for BSB recordings, and live spoken-verse highlighting for Device Voice.
+  - Added Rename/Delete in Collections, Jump to Next Unread in Reading Plans, JSON Backup & Restore in Library, expanded Today’s Scripture (30 verses) with distinct `ic_timeline.xml`, expanded Gospel Harmony (9 events), OT/NT legend + Swap in Connections, and dynamic baseline highlighting in Comparison Studio.
+
+### Verification commands executed (host VM)
+
+- `python3 tools/verify_content.py` — 4/4 tests passed.
+- `python3 tools/verify_upgrade.py` — 2/2 tests passed.
+- `bash ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lintRelease --console=plain` — BUILD SUCCESSFUL.
+  - JVM unit tests: 21/21 passed (`RecordedChapterTest` 3, `ReferenceTest` 5, `TranslationTest` 3, `UpgradeTest` 10).
+  - Release lint: 0 errors.
+  - Debug APK SHA-256: `5aaf40226127775bf1420f344ec4ea5564df2293a4affc8ea321047782c9c766`
+  - Unsigned Release APK SHA-256: `abc865382c362d74010ec3abbc6bafe13eb07ca71e9d298f52d118a113fc6d79`
+- Physical device installation and `AtlasSmoke` instrumentation run on Pixel 10 Pro XL / Samsung device remain pending pull and local install.
+

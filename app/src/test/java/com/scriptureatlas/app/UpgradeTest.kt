@@ -63,4 +63,44 @@ class UpgradeTest {
             it.x > 300f && it.y < 220f
         })
     }
+
+    @Test fun chronologyCoversAllSixtySixBooksWithValidOverlaps() {
+        assertEquals(66, bookChronologies.size)
+        assertEquals((1..66).toSet(), bookChronologies.map { it.bookId }.toSet())
+        for (entry in bookChronologies) {
+            assertTrue("bar range for ${entry.bookId}", entry.barStart in 0f..1f && entry.barEnd in 0f..1f && entry.barEnd > entry.barStart)
+            assertTrue("alongside ids for ${entry.bookId}", entry.alongside.all { it in 1..66 && it != entry.bookId })
+            assertTrue(entry.settingLabel.isNotBlank() && entry.summary.isNotBlank())
+        }
+    }
+
+    @Test fun aerialTileMathContainsJerusalemAndProducesHttpsEoxUrls() {
+        val jerusalem = Offset(35.234167f, 31.776667f)
+        val tiles = visibleMapTiles(jerusalem, Size(800f, 600f), 6f)
+        assertTrue(tiles.isNotEmpty() && tiles.size <= 64)
+        val containsJerusalem = tiles.any { key ->
+            val b = tileBounds(key)
+            jerusalem.x in b.westLon..b.eastLon && jerusalem.y in b.southLat..b.northLat
+        }
+        assertTrue("Visible tiles should cover Jerusalem", containsJerusalem)
+        val url = sentinelTileUrl(tiles.first())
+        assertTrue(url.startsWith("https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/GoogleMapsCompatible/"))
+        assertTrue(url.endsWith(".jpg"))
+    }
+
+    @Test fun groundedStudyPromptIncludesVerseChronologyAndReferences() {
+        val prompt = buildGroundedStudyPrompt(
+            reference = "Haggai 1:1",
+            translationName = "BSB",
+            verseText = "In the second year of King Darius...",
+            chronology = bookChronology(37),
+            alongsideBookNames = listOf("Ezra", "Zechariah"),
+            crossRefs = listOf("Ezra 5:1: \"Now the prophets Haggai and Zechariah...\""),
+            question = "What was happening?"
+        )
+        assertTrue(prompt.contains("Haggai 1:1"))
+        assertTrue(prompt.contains("Exile & Return"))
+        assertTrue(prompt.contains("Ezra, Zechariah"))
+        assertTrue(prompt.contains("Ezra 5:1"))
+    }
 }
