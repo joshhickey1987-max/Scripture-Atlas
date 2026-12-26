@@ -26,7 +26,7 @@ internal fun AboutAtlas(dismiss: () -> Unit) {
                     CenteredHeading("Privacy Policy")
                     Text("Scripture Atlas stores notes, bookmarks, highlights, reading progress, collections, saved places and preferences on your device. The app has no account, advertising, or analytics SDK.")
                     Text("When you play recorded narration, Bible Hub and Open Bible receive requests for the selected chapter and narrator, along with standard network information such as your IP address. Device Voice uses Android’s installed offline speech engine.")
-                    Text("When you choose Aerial or Hybrid map views, Scripture Atlas downloads satellite map tiles from EOX (tiles.maps.eox.at) and caches them on your device. Switch to Parchment view for fully offline maps.")
+                    Text("When you choose Satellite or Streets map views, Scripture Atlas downloads high-resolution map tiles from Esri ArcGIS (server.arcgisonline.com / services.arcgisonline.com) or CARTO / OpenStreetMap (basemaps.cartocdn.com) and caches them locally. Switch to Offline view for fully offline maps.")
                     Text("When available on supported devices, the On-Device Study Guide runs locally via Android AICore (Gemini Nano) with no cloud API key or external prompt upload.")
                     Text("Share and Export send content to the app you choose. Map and source links open a separate service. You can remove individual saved items in the app or remove its local data in Android’s App Info settings.")
                 }
@@ -35,8 +35,9 @@ internal fun AboutAtlas(dismiss: () -> Unit) {
                 item { Entry("eBible.org", "KJV, WEB, ASV and YLT editions") { uri.openUri("https://ebible.org/Scriptures/") } }
                 item { Entry("CrossReferences.org", "Indexed Cross-References · CC BY 4.0") { uri.openUri("https://crossreferences.org/project/data/") } }
                 item { Entry("OpenBible.info", "Selected and reformatted place identifications · CC BY 4.0") { uri.openUri("https://www.openbible.info/geo/") } }
-                item { Entry("EOX Sentinel-2 Cloudless", "Satellite imagery (Contains modified Copernicus Sentinel data) · CC BY 4.0") { uri.openUri("https://s2maps.eu/") } }
-                item { Entry("Natural Earth", "Adapted public-domain basemap") { uri.openUri("https://www.naturalearthdata.com/about/terms-of-use/") } }
+                item { Entry("Esri World Imagery & Labels", "Street-level satellite imagery & modern overlays (Esri, Maxar, Earthstar Geographics, TomTom)") { uri.openUri("https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9") } }
+                item { Entry("OpenStreetMap & CARTO Voyager", "Modern street map tiles · © OpenStreetMap contributors, © CARTO") { uri.openUri("https://www.openstreetmap.org/copyright") } }
+                item { Entry("Natural Earth", "Adapted public-domain offline basemap") { uri.openUri("https://www.naturalearthdata.com/about/terms-of-use/") } }
                 item {
                     TextButton(onClick = { uri.openUri("https://creativecommons.org/licenses/by/4.0/") }) {
                         Text("Creative Commons Attribution 4.0 License")

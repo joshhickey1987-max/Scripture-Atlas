@@ -29,7 +29,19 @@ import kotlin.math.roundToInt
 import kotlin.math.sinh
 import kotlin.math.tan
 
-internal data class MapTileKey(val z: Int, val x: Int, val y: Int)
+internal enum class TileSource(val cachePrefix: String, val opaque: Boolean, val ext: String) {
+    ESRI_IMAGERY("esri_sat", opaque = true, ext = "jpg"),
+    ESRI_ROADS("esri_roads", opaque = false, ext = "png"),
+    ESRI_LABELS("esri_lbl", opaque = false, ext = "png"),
+    CARTO_STREETS("carto_str", opaque = false, ext = "png")
+}
+
+internal data class MapTileKey(
+    val z: Int,
+    val x: Int,
+    val y: Int,
+    val source: TileSource = TileSource.ESRI_IMAGERY
+)
 
 internal data class MapTileBounds(
     val westLon: Float,
@@ -45,10 +57,14 @@ internal data class FallbackTile(
 )
 
 internal enum class AtlasLayer(val label: String) {
-    PARCHMENT("Parchment"),
-    AERIAL("Aerial"),
-    HYBRID("Hybrid")
+    SATELLITE("Satellite"),
+    STREETS("Streets"),
+    OFFLINE("Offline")
 }
+
+internal const val ATLAS_MIN_ZOOM = 1f
+internal const val ATLAS_MAX_ZOOM = 65536f
+internal const val ATLAS_MAX_TILE_ZOOM = 18
 
 // Web Mercator normalized world coordinates in [0.0, 1.0]
 internal fun lonToMercatorX(lon: Double): Double = (lon + 180.0) / 360.0
@@ -80,14 +96,22 @@ internal fun mercatorPoint(coordinate: Offset, focus: Offset, viewport: Size, zo
 
 internal fun mercatorTileZoom(viewport: Size, zoom: Float): Int {
     val world = mercatorWorldPixels(viewport, zoom).toDouble().coerceAtLeast(256.0)
-    // Choose the closest integer tile zoom where each 256px tile renders near native resolution.
-    return floor(log2(world / 256.0) + 0.35).toInt().coerceIn(2, 12)
+    // Choose integer tile zoom where each 256px tile renders crisply on high-DPI phones, up to z=18 street level.
+    return floor(log2(world / 256.0) + 0.45).toInt().coerceIn(2, ATLAS_MAX_TILE_ZOOM)
+}
+
+internal fun atlasZoomLabel(tileZ: Int): String = when {
+    tileZ >= 16 -> "Street"
+    tileZ >= 13 -> "City"
+    tileZ >= 10 -> "District"
+    tileZ >= 7 -> "Region"
+    else -> "World"
 }
 
 internal fun tileZoomForScale(scale: Float): Int {
     val degPerPx = 1.0 / (scale * 0.84).coerceAtLeast(1e-4)
     val raw = log2(360.0 / (256.0 * degPerPx))
-    return raw.roundToInt().coerceIn(2, 12)
+    return raw.roundToInt().coerceIn(2, ATLAS_MAX_TILE_ZOOM)
 }
 
 internal fun lonToTileX(lon: Double, z: Int): Int {
@@ -109,7 +133,12 @@ internal fun tileBounds(key: MapTileKey): MapTileBounds {
     return MapTileBounds(west.toFloat(), north.toFloat(), east.toFloat(), south.toFloat())
 }
 
-internal fun visibleMapTiles(focus: Offset, viewport: Size, zoom: Float): List<MapTileKey> {
+internal fun visibleMapTiles(
+    focus: Offset,
+    viewport: Size,
+    zoom: Float,
+    source: TileSource = TileSource.ESRI_IMAGERY
+): List<MapTileKey> {
     if (viewport.width <= 1f || viewport.height <= 1f) return emptyList()
     val world = mercatorWorldPixels(viewport, zoom).toDouble().coerceAtLeast(256.0)
     val z = mercatorTileZoom(viewport, zoom)
@@ -125,31 +154,41 @@ internal fun visibleMapTiles(focus: Offset, viewport: Size, zoom: Float): List<M
     val maxY = floor((centerMy + halfH).coerceIn(0.0, 0.999999) * n).toInt().coerceIn(0, n.toInt() - 1)
 
     val total = (maxX - minX + 1) * (maxY - minY + 1)
-    if (total > 64) return emptyList()
+    if (total > 80) return emptyList()
     return buildList(total) {
         for (y in minY..maxY) {
             for (x in minX..maxX) {
-                add(MapTileKey(z, x, y))
+                add(MapTileKey(z, x, y, source))
             }
         }
     }
 }
 
-internal fun sentinelTileUrl(key: MapTileKey): String =
-    "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/GoogleMapsCompatible/${key.z}/${key.y}/${key.x}.jpg"
+internal fun tileUrl(key: MapTileKey): String = when (key.source) {
+    TileSource.ESRI_IMAGERY ->
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${key.z}/${key.y}/${key.x}"
+    TileSource.ESRI_ROADS ->
+        "https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/${key.z}/${key.y}/${key.x}"
+    TileSource.ESRI_LABELS ->
+        "https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${key.z}/${key.y}/${key.x}"
+    TileSource.CARTO_STREETS -> {
+        val shard = listOf("a", "b", "c", "d")[Math.floorMod(key.x + key.y, 4)]
+        "https://$shard.basemaps.cartocdn.com/rastertiles/voyager/${key.z}/${key.x}/${key.y}@2x.png"
+    }
+}
 
 internal object AtlasTileCache {
-    private val memory = LruCache<MapTileKey, ImageBitmap>(160)
+    private val memory = LruCache<MapTileKey, ImageBitmap>(260)
     private val inFlight = ConcurrentHashMap.newKeySet<MapTileKey>()
-    private val networkSlots = Semaphore(6)
+    private val networkSlots = Semaphore(8)
 
     fun peek(key: MapTileKey): ImageBitmap? = memory.get(key)
 
     fun isInFlight(key: MapTileKey): Boolean = key in inFlight
 
     /**
-     * Walks up ancestor zoom levels to find an already-cached parent tile and returns
-     * the exact cropped sub-rectangle covering [key], preventing blank flashes while zooming.
+     * Walks up ancestor zoom levels for the same [TileSource] to return an already-cached parent
+     * sub-rectangle while higher-resolution street tiles finish downloading.
      */
     fun peekWithParentFallback(key: MapTileKey): FallbackTile? {
         memory.get(key)?.let { bmp ->
@@ -157,11 +196,11 @@ internal object AtlasTileCache {
         }
         var parentZ = key.z - 1
         var shift = 1
-        while (parentZ >= 2 && shift <= 4) {
+        while (parentZ >= 2 && shift <= 5) {
             val scale = 1 shl shift
             val px = key.x shr shift
             val py = key.y shr shift
-            val parentBmp = memory.get(MapTileKey(parentZ, px, py))
+            val parentBmp = memory.get(MapTileKey(parentZ, px, py, key.source))
             if (parentBmp != null) {
                 val subX = key.x - (px shl shift)
                 val subY = key.y - (py shl shift)
@@ -184,10 +223,10 @@ internal object AtlasTileCache {
         if (!inFlight.add(key)) return null
         return try {
             withContext(Dispatchers.IO) {
-                val cacheDir = File(context.cacheDir, "atlas_tiles").apply { mkdirs() }
-                val file = File(cacheDir, "${key.z}_${key.x}_${key.y}.jpg")
+                val cacheDir = File(context.cacheDir, "atlas_tiles_v2/${key.source.cachePrefix}").apply { mkdirs() }
+                val file = File(cacheDir, "${key.z}_${key.x}_${key.y}.${key.source.ext}")
                 val decodeOptions = BitmapFactory.Options().apply {
-                    inPreferredConfig = Bitmap.Config.RGB_565
+                    inPreferredConfig = if (key.source.opaque) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
                 }
                 if (file.exists() && file.length() > 0L) {
                     BitmapFactory.decodeFile(file.path, decodeOptions)?.asImageBitmap()?.also {
@@ -196,7 +235,7 @@ internal object AtlasTileCache {
                 }
                 networkSlots.withPermit {
                     memory.get(key)?.let { return@withPermit it }
-                    val bytes = downloadTile(sentinelTileUrl(key)) ?: return@withPermit null
+                    val bytes = downloadTile(tileUrl(key)) ?: return@withPermit null
                     val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
                         ?: return@withPermit null
                     try {

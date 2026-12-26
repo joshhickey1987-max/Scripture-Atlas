@@ -190,4 +190,34 @@ Baseline git checkpoint: `daceef0`.
   - Unsigned Release APK SHA-256: `02228b188c1e964149d0cf044e814e356c3bb89fe80f271c42b6b2e7b6f06518`
 - Physical device installation and `AtlasSmoke` instrumentation run remain pending install of the published APK.
 
+## December 26, 2026 Splash Screen, Street-Level Atlas, Connections Facelift, Smarter On-Device AI & Audiobook Voice Rework
+
+Baseline git checkpoint: `7d43508`.
+
+- **Animated Launch Splash Screen & Home/Explore Polish (`AtlasDesign.kt`, `MainActivity.kt`, `Explore.kt`)**:
+  - Replaced the plain startup screen with [`AtlasLaunchScreen`](file:///home/antigravity/joshhickey1987-max/Scripture-Atlas/app/src/main/java/com/scriptureatlas/app/AtlasDesign.kt) featuring a centered animated gold compass medallion, subtle radial glow, serif wordmark, slim progress bar, and smooth `Crossfade` transition into Home.
+  - Upgraded the Home hero banner with both `Continue` and `Ask AI Guide` actions, refined the 6-card quick-action grid, and grouped the Explore hub into three clean parchment study shelves.
+- **Street-Level Biblical Atlas & Full-Screen Mode (`AtlasTiles.kt`, `BiblicalAtlas.kt`, `AboutAtlas.kt`)**:
+  - Replaced the beige `Then & Now` fade slider and `z=12` cap with crisp street-level Web Mercator tiles down to **`z=18`** (`ATLAS_MAX_ZOOM = 65536f`): **Satellite** (Esri World Imagery + modern roads at `z>=10` + modern place labels at `z>=4`), **Streets** (CARTO Voyager `@2x` retina modern street map), and **Offline** (Natural Earth parchment).
+  - Fixed chip label wrapping, improved floating `+ / − / Reset` contrast, added a live `Street / City / District / Region` scale badge, double-tap zoom, smart cluster tap-to-zoom, `Zoom to Street` button, and a true edge-to-edge **Full-Screen Mode** with floating controls and compact place card.
+- **Scripture Connections Facelift (`BookNetwork.kt`, `Explore.kt`)**:
+  - Redesigned the circular wheel into a **split OT (right) / NT (left) hemisphere arc** so Genesis and Revelation sit cleanly separated with zero colliding labels, strict radial label collision avoidance, glowing gold endpoint pill badges, and decluttered top-14 arcs plus illuminated multi-hop paths.
+  - Added quick-explore presets (`Gen ↔ Rev`, `Isa ↔ Luke`, `Ps ↔ Heb`, `Dan ↔ Rev`, `Exod ↔ John`), rich **Dual-Verse Bridge Cards** showing both source and linked verse text around the shared anchor phrase, and a **Connected Books** tab with proportional link-strength bars.
+- **Far More Intelligent On-Device AI (`StudyRag.kt`, `OnDeviceGuide.kt`)**:
+  - Added 6-class query intent classification (`PASSAGE_EXEGESIS`, `COMPARISON_CONNECTION`, `TIMELINE_HISTORY`, `PERSON_STUDY`, `PLACE_GEOGRAPHY`, `THEOLOGY_TOPIC`), a 40+ concept biblical synonym expansion map, automatic BSB/KJV/YLT multi-translation comparison on focal verses, live 336k cross-reference graph bridging for book comparisons, balanced OT+NT FTS4 retrieval, **Study Depth** modes (`Clear & Concise`, `Deep Study`, `Historical & Timeline`), and dynamic **"Dig deeper"** follow-up question chips after every turn.
+- **More Natural Audiobook-Style Female Narration (`ChapterAudio.kt`)**:
+  - Added `normalizeVerseForNaturalSpeech` (`LORD`→`Lord`, `GOD`→`God`, dash/punctuation smoothing, footnote stripping), larger 620-char paragraph chunks, spoken chapter openings with 520 ms / 340 ms natural breath pauses (`playSilentUtterance`), native `1.0f` pitch (eliminating pitch-shift shimmer), relaxed `0.90×` default pace, HD neural voice inclusion, and a one-tap Android `Install More HD Voices…` shortcut.
+
+### Verification commands executed (host VM)
+
+- `python3 tools/verify_content.py` — 4/4 tests passed.
+- `python3 tools/verify_upgrade.py` — 2/2 tests passed.
+- `bash ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lintRelease --console=plain` — BUILD SUCCESSFUL.
+  - JVM unit tests: 28/28 passed (`RecordedChapterTest` 3, `ReferenceTest` 5, `TranslationTest` 3, `UpgradeTest` 17).
+  - Release lint: 0 errors.
+  - Debug APK SHA-256: `1d3d038108d5e3a688dfbccfdc90e21041fd5ab08e63d54f258d2933698aebbc`
+  - Unsigned Release APK SHA-256: `ac81ef6a10a03f3776d3636cc68cb2ae6b53ee9110412836a460a6a1dc8deb7b`
+- Physical device installation and `AtlasSmoke` instrumentation run remain pending install of the published APK.
+
+
 

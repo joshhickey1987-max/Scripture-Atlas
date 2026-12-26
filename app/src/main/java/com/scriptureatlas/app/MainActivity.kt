@@ -7,6 +7,8 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -102,16 +104,16 @@ class MainActivity : ComponentActivity() {
                     failed = true
                 }
             }
-            val loaded = bible
-            if (loaded != null) Atlas(loaded, library)
-            else MaterialTheme(colorScheme = light) {
-                Surface(Modifier.fillMaxSize(), color = atlasInk, contentColor = atlasIvory) {
-                    Column(Modifier.safeDrawingPadding().padding(24.dp), verticalArrangement = Arrangement.Center) {
-                        Heading("Scripture Atlas")
-                        if (failed) {
-                            Text("The offline Bible could not be opened.")
-                            Button(onClick = { retry++ }) { Text("Retry") }
-                        } else Text("Opening the offline Bible…")
+            Crossfade(
+                targetState = bible,
+                animationSpec = tween(durationMillis = 380),
+                label = "launch_crossfade"
+            ) { loaded ->
+                if (loaded != null) {
+                    Atlas(loaded, library)
+                } else {
+                    MaterialTheme(colorScheme = light) {
+                        AtlasLaunchScreen(failed = failed, onRetry = { retry++ })
                     }
                 }
             }
@@ -404,8 +406,16 @@ private fun Atlas(bible: Scripture, library: StudyLibrary) {
                 Box(Modifier.fillMaxSize().padding(padding)) {
                     when (tab) {
                         Tab.HOME -> Home(
-                            bible, address, { open(it) }, { show(Tab.BIBLE) },
-                            { show(Tab.STUDY) }, { show(Tab.LIBRARY, "plans") }, { show(Tab.EXPLORE, it) }, ::openCanonical
+                            bible = bible,
+                            address = address,
+                            open = { open(it) },
+                            browse = { show(Tab.BIBLE) },
+                            search = { show(Tab.STUDY) },
+                            openGuide = { show(Tab.STUDY, "guide") },
+                            plans = { show(Tab.LIBRARY, "plans") },
+                            openNotebook = { show(Tab.LIBRARY, "notebook") },
+                            explore = { show(Tab.EXPLORE, it) },
+                            openDaily = ::openCanonical
                         )
                         Tab.BIBLE -> if (page == "chapter") key(navigation) {
                             Reader(

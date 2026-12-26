@@ -106,6 +106,7 @@ internal fun StudyAssistantScreen(
 
     var availability by remember { mutableStateOf(GuideAvailability.CHECKING) }
     var downloadProgress by remember { mutableStateOf<String?>(null) }
+    var depth by remember { mutableStateOf(StudyDepth.DEEP) }
     var input by remember { mutableStateOf("") }
     val turns = remember { mutableStateListOf<StudyTurn>() }
     var streamingAnswer by remember { mutableStateOf<String?>(null) }
@@ -143,6 +144,7 @@ internal fun StudyAssistantScreen(
         statusError = null
         pendingQuestion = q
         streamingAnswer = ""
+        val activeDepth = depth
         scope.launch {
             try {
                 val packet = withContext(Dispatchers.IO) {
@@ -150,13 +152,12 @@ internal fun StudyAssistantScreen(
                 }
                 val activeModel = model
                 if (activeModel != null && availability == GuideAvailability.AVAILABLE) {
-                    val prompt = buildConversationalStudyPrompt(q, packet.contextBlock, turns.toList())
+                    val prompt = buildConversationalStudyPrompt(q, packet.contextBlock, turns.toList(), activeDepth)
                     val buffer = StringBuilder()
                     try {
                         activeModel.generateContentStream(prompt).collect { chunk ->
                             val piece = chunk.candidates.firstOrNull()?.text.orEmpty()
                             if (piece.isNotEmpty()) {
-                                // ML Kit streaming may emit incremental deltas or cumulative text; handle both cleanly.
                                 if (piece.startsWith(buffer.toString()) && piece.length >= buffer.length) {
                                     buffer.clear()
                                     buffer.append(piece)
@@ -167,22 +168,31 @@ internal fun StudyAssistantScreen(
                             }
                         }
                         val finalAnswer = buffer.toString().trim().ifEmpty { packet.offlineBrief }
-                        turns.add(StudyTurn(q, finalAnswer, packet.citations, fromOnDeviceAi = buffer.isNotBlank()))
+                        turns.add(
+                            StudyTurn(
+                                question = q,
+                                answer = finalAnswer,
+                                citations = packet.citations,
+                                fromOnDeviceAi = buffer.isNotBlank(),
+                                intentLabel = packet.intent.label,
+                                followUps = packet.followUps
+                            )
+                        )
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (e: GenAiException) {
                         statusError = when (e.errorCode) {
-                            GenAiException.ErrorCode.BUSY -> "On-device AI was busy — showing an instant offline brief from your library instead."
+                            GenAiException.ErrorCode.BUSY -> "On-device AI was busy — showing an instant local study synthesis instead."
                             GenAiException.ErrorCode.PER_APP_BATTERY_USE_QUOTA_EXCEEDED ->
-                                "On-device AI reached its temporary battery limit — showing an offline brief instead."
-                            else -> "On-device AI could not respond — showing an offline brief from your local Scripture database."
+                                "On-device AI reached its temporary battery limit — showing local study synthesis instead."
+                            else -> "On-device AI could not respond — showing local study synthesis from your offline database."
                         }
-                        turns.add(StudyTurn(q, packet.offlineBrief, packet.citations, fromOnDeviceAi = false))
+                        turns.add(StudyTurn(q, packet.offlineBrief, packet.citations, fromOnDeviceAi = false, intentLabel = packet.intent.label, followUps = packet.followUps))
                     } catch (_: Throwable) {
-                        turns.add(StudyTurn(q, packet.offlineBrief, packet.citations, fromOnDeviceAi = false))
+                        turns.add(StudyTurn(q, packet.offlineBrief, packet.citations, fromOnDeviceAi = false, intentLabel = packet.intent.label, followUps = packet.followUps))
                     }
                 } else {
-                    turns.add(StudyTurn(q, packet.offlineBrief, packet.citations, fromOnDeviceAi = false))
+                    turns.add(StudyTurn(q, packet.offlineBrief, packet.citations, fromOnDeviceAi = false, intentLabel = packet.intent.label, followUps = packet.followUps))
                 }
             } finally {
                 pendingQuestion = null
@@ -206,20 +216,29 @@ internal fun StudyAssistantScreen(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val badge = when (availability) {
                             GuideAvailability.AVAILABLE -> "On-Device Gemini Nano Ready · Private & Offline"
                             GuideAvailability.DOWNLOADABLE -> "On-Device Gemini Nano Available to Enable"
                             GuideAvailability.DOWNLOADING -> "Downloading On-Device Gemini Nano…"
                             GuideAvailability.CHECKING -> "Checking On-Device AI Support…"
-                            GuideAvailability.UNAVAILABLE -> "Offline Study Brief Engine · Local Database"
+                            GuideAvailability.UNAVAILABLE -> "Local Bible Study Intelligence · 100% On-Phone"
                         }
                         Text(badge, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         Text(
-                            "Ask anything about biblical books, how stories line up in time, people, places, or specific passages. Answers pull directly from your offline Bible, 66-book timeline, and cross-references with zero API keys.",
+                            "Synthesizes answers directly on your phone using your 5 Bible translations, 336k cross-reference graph, 66-book chronology, glossary, and atlas — zero cloud API keys.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            StudyDepth.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = depth == mode,
+                                    onClick = { depth = mode },
+                                    label = { Text(mode.label) }
+                                )
+                            }
+                        }
                         if (availability == GuideAvailability.DOWNLOADABLE) {
                             Button(onClick = {
                                 val activeModel = model ?: return@Button
@@ -237,7 +256,7 @@ internal fun StudyAssistantScreen(
                                                 }
                                                 is DownloadStatus.DownloadFailed -> {
                                                     downloadProgress = null
-                                                    statusError = "Model download did not finish. You can still ask questions using the Offline Study Brief engine."
+                                                    statusError = "Model download did not finish. You can still ask questions using the local study engine."
                                                     availability = GuideAvailability.DOWNLOADABLE
                                                 }
                                             }
@@ -278,7 +297,9 @@ internal fun StudyAssistantScreen(
             }
 
             itemsIndexed(turns) { _, turn ->
-                StudyTurnView(turn, bible, openVerse, explore, onSaveToNotebook, onMessage)
+                StudyTurnView(turn, bible, openVerse, explore, onSaveToNotebook, onMessage) { followUp ->
+                    submit(followUp)
+                }
             }
 
             pendingQuestion?.let { q ->
@@ -346,7 +367,8 @@ private fun StudyTurnView(
     openVerse: (Address) -> Unit,
     explore: (String) -> Unit,
     onSaveToNotebook: (title: String, body: String) -> Unit,
-    onMessage: (String) -> Unit
+    onMessage: (String) -> Unit,
+    onFollowUp: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -368,12 +390,9 @@ private fun StudyTurnView(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    if (turn.fromOnDeviceAi) "On-Device Gemini Nano · Grounded in Local Data"
-                    else "Offline Study Brief · Local Scripture & Timeline",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                val sourceTag = if (turn.fromOnDeviceAi) "On-Device Gemini Nano" else "Local Study Engine"
+                val header = if (turn.intentLabel.isNotBlank()) "$sourceTag · ${turn.intentLabel}" else sourceTag
+                Text(header, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 Text(turn.answer, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.bodyMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = {
@@ -414,6 +433,18 @@ private fun StudyTurnView(
                                 onClick = { explore("People/$person") },
                                 label = { Text("Person: $person") }
                             )
+                        }
+                    }
+                }
+                if (turn.followUps.isNotEmpty()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text("Dig deeper:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        turn.followUps.forEach { nextQ ->
+                            OutlinedButton(
+                                onClick = { onFollowUp(nextQ) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) { Text(nextQ, style = MaterialTheme.typography.labelMedium) }
                         }
                     }
                 }

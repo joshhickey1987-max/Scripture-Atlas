@@ -1,16 +1,23 @@
 package com.scriptureatlas.app
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -20,9 +27,7 @@ internal fun Explore(page: String, bible: Scripture, select: (String) -> Unit, o
     when {
         page == "Connections" -> ImmersiveExplore(back) { Connections(bible, open) }
         page.startsWith("Timeline") -> ImmersiveExplore(back) { TimelineStudio(bible, open, select, page.substringAfter('/', "")) }
-        page.startsWith("Biblical Atlas") -> ImmersiveExplore(back) {
-            BiblicalAtlas(bible, page.substringAfter('/', "").ifBlank { null }, open)
-        }
+        page.startsWith("Biblical Atlas") -> BiblicalAtlas(bible, page.substringAfter('/', "").ifBlank { null }, open, back)
         page == "Big Story" -> BigStoryExplorer(bible, open, select)
         page == "Prophecy" -> ProphecyExplorer(bible, open)
         page == "Glossary" -> GlossaryExplorer(bible, open)
@@ -30,18 +35,41 @@ internal fun Explore(page: String, bible: Scripture, select: (String) -> Unit, o
         page.startsWith("People") -> PeopleExplorer(page.substringAfter('/', ""), bible, select, open)
         page == "Themes" -> ThemeTracker(bible, open)
         page == "Gospel harmony" -> Harmony(bible, open)
-        else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
+        else -> Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
             CenteredHeading("Explore")
-            Entry("The Big Story", "Ten movements tracing Genesis to Revelation") { select("Big Story") }
-            Entry("Timeline", "66 books aligned in time & historical overlap chart") { select("Timeline") }
-            Entry("Biblical Atlas", "Aerial & parchment maps with 628 places and guided tours") { select("Biblical Atlas") }
-            Entry("Connections", "Verse links and paths between all 66 books") { select("Connections") }
-            Entry("Gospel Harmony", "Full parallel passages across the four Gospels") { select("Gospel harmony") }
-            Entry("Prophecy & NT Echoes", "Old Testament promises alongside New Testament echoes") { select("Prophecy") }
-            Entry("People of Scripture", "Profiles, family trees, and ministry networks") { select("People") }
-            Entry("Biblical Glossary", "Plain-English definitions of key historical & biblical terms") { select("Glossary") }
-            Entry("Themes", "Trace 20 central themes across Scripture") { select("Themes") }
-            Entry("Archaeology", "Museum records and related passages") { select("Archaeology") }
+            ExploreShelf("The Big Picture & History") {
+                Entry("The Big Story", "Ten movements tracing Genesis to Revelation") { select("Big Story") }
+                Entry("Timeline", "66 books aligned in time & historical overlap chart") { select("Timeline") }
+                Entry("Gospel Harmony", "Full parallel passages across Matthew, Mark, Luke & John") { select("Gospel harmony") }
+                Entry("Archaeology", "Museum records, inscriptions & related passages") { select("Archaeology") }
+            }
+            ExploreShelf("Maps & Connections") {
+                Entry("Biblical Atlas", "Street-level satellite, streets & offline maps with 628 places") { select("Biblical Atlas") }
+                Entry("Scripture Connections", "Interactive 66-book cross-reference wheel & verse bridges") { select("Connections") }
+                Entry("Prophecy & NT Echoes", "Old Testament promises paired with New Testament echoes") { select("Prophecy") }
+            }
+            ExploreShelf("People, Themes & Reference") {
+                Entry("People of Scripture", "43 profiles, family trees & ministry networks") { select("People") }
+                Entry("Biblical Glossary", "Plain-English definitions of 35 key biblical & historical terms") { select("Glossary") }
+                Entry("Themes", "Trace 20 central theological themes across Scripture") { select("Themes") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExploreShelf(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), content = content)
         }
     }
 }
@@ -153,11 +181,20 @@ internal val historyEvents = listOf(
         listOf("Acts 28:1", "Acts 28:13", "Acts 28:16"), "https://bible.usccb.org/bible/acts/0", HistoryTrack.JOURNEYS, "Biblical Narrative", "journey-rome", "Paul")
 )
 
+private val connectionPresets = listOf(
+    Triple("Gen ↔ Rev", 1, 66),
+    Triple("Isa ↔ Luke", 23, 42),
+    Triple("Ps ↔ Heb", 19, 58),
+    Triple("Dan ↔ Rev", 27, 66),
+    Triple("Exod ↔ John", 2, 43)
+)
+
 @Composable
 private fun Connections(bible: Scripture, open: (Address) -> Unit) {
     var from by rememberSaveable { mutableIntStateOf(1) }
     var to by rememberSaveable { mutableIntStateOf(66) }
     var alternate by rememberSaveable { mutableStateOf(false) }
+    var subTab by rememberSaveable { mutableStateOf("bridges") }
     var path by remember { mutableStateOf(emptyList<Connection>()) }
     var samples by remember { mutableStateOf(emptyList<Reference>()) }
     var neighbors by remember { mutableStateOf(emptyList<Connection>()) }
@@ -167,51 +204,205 @@ private fun Connections(bible: Scripture, open: (Address) -> Unit) {
         ready = false
         val result = withContext(Dispatchers.IO) {
             val edges = bible.connectionPath(from, to, alternate)
-            val links = edges.flatMap { bible.examples(it.source, it.target).take(5) }
-            Triple(edges, links, bible.connections.filter { it.source == from && it.target != from })
+            val links = edges.flatMap { bible.examples(it.source, it.target).take(8) }
+            val topNeighbors = bible.connections
+                .filter { it.source == from && it.target != from }
+                .sortedByDescending { it.count }
+            Triple(edges, links, topNeighbors)
         }
         path = result.first
         samples = result.second
         neighbors = result.third
         ready = true
     }
-    LazyColumn(contentPadding = PaddingValues(20.dp)) {
+
+    val directCount = remember(neighbors, to) { neighbors.firstOrNull { it.target == to }?.count ?: 0 }
+    val maxNeighborCount = remember(neighbors) { (neighbors.firstOrNull()?.count ?: 1).coerceAtLeast(1) }
+
+    LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             CenteredHeading("Scripture Connections")
-            TextButton(onClick = { uri.openUri("https://crossreferences.org/project/data/") }) {
-                Text("CrossReferences.org · BSB v2.3 · CC BY 4.0")
-            }
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Picker("From", bible.books, from, Modifier.weight(1f)) { from = it }
-                TextButton(onClick = { val prev = from; from = to; to = prev }) { Text("⇄") }
-                Picker("To", bible.books, to, Modifier.weight(1f)) { to = it }
-            }
-            BookNetwork(bible.books, neighbors, path, from, to) { from = it }
-            FilterChip(alternate, { alternate = !alternate }, label = { Text("Exclude Direct Connection") })
-            if (!ready) LinearProgressIndicator(Modifier.fillMaxWidth())
-            else if (from == to) Text("Select two different books.")
-            else if (path.isEmpty()) Text("No matching path.")
-            else Text((listOf(from) + path.map { it.target }).joinToString(" → ") { bible.books[it - 1].name })
-        }
-        if (ready) {
-            items(samples) {
-                Column(Modifier.padding(vertical = 8.dp)) {
-                    Text(it.anchor, style = MaterialTheme.typography.labelMedium)
-                    Row(Modifier.fillMaxWidth()) {
-                        TextButton(onClick = { open(it.origin.address) }, modifier = Modifier.weight(1f)) {
-                            Text(bible.label(it.origin.address))
-                        }
-                        TextButton(onClick = { open(it.first.address) }, modifier = Modifier.weight(1f)) {
-                            Text(referenceLabel(bible, it))
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Picker("From", bible.books, from, Modifier.weight(1f)) { from = it }
+                        OutlinedButton(
+                            onClick = { val prev = from; from = to; to = prev },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) { Text("⇄") }
+                        Picker("To", bible.books, to, Modifier.weight(1f)) { to = it }
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        connectionPresets.forEach { (label, f, t) ->
+                            val selected = from == f && to == t
+                            FilterChip(
+                                selected = selected,
+                                onClick = { from = f; to = t; alternate = false },
+                                label = { Text(label, maxLines = 1, softWrap = false) }
+                            )
                         }
                     }
-                    Text(it.first.text)
                 }
-                HorizontalDivider()
             }
-            item { Heading("Connected Books") }
-            items(neighbors, key = { it.target }) {
-                Entry(bible.books[it.target - 1].name, it.count.toString() + " indexed anchor links") { to = it.target }
+        }
+        item {
+            BookNetwork(bible.books, neighbors, path, from, to) { tapped ->
+                if (tapped == from) return@BookNetwork
+                to = tapped
+            }
+        }
+        item {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                when {
+                                    !ready -> "Finding Scripture links…"
+                                    from == to -> "Select two different books"
+                                    path.isEmpty() -> "No matching path"
+                                    else -> (listOf(from) + path.map { it.target }).joinToString(" → ") { bible.books[it - 1].name }
+                                },
+                                fontFamily = FontFamily.Serif,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (ready && from != to && path.isNotEmpty()) {
+                                Text(
+                                    if (!alternate && directCount > 0) "$directCount direct verse links between these books"
+                                    else "${path.size}-hop indirect path via intermediate books",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        FilterChip(
+                            selected = alternate,
+                            onClick = { alternate = !alternate },
+                            label = { Text("Indirect Only", maxLines = 1, softWrap = false) }
+                        )
+                    }
+                    if (!ready) LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = subTab == "bridges",
+                    onClick = { subTab = "bridges" },
+                    label = { Text("Verse Bridges (${samples.size})") },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = subTab == "books",
+                    onClick = { subTab = "books" },
+                    label = { Text("Connected Books (${neighbors.size})") },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+        if (ready && subTab == "bridges") {
+            if (samples.isEmpty()) {
+                item { Text("No sample verse links for this pair. Try another book or preset above.") }
+            } else {
+                items(samples) { ref ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // Origin verse
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    bible.label(ref.origin.address),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                TextButton(
+                                    onClick = { open(ref.origin.address) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                ) { Text("Read ›") }
+                            }
+                            Text(ref.origin.text, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.bodyMedium)
+
+                            // Shared anchor bridge badge
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        "↔ ${ref.anchor}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                    )
+                                }
+                                HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+
+                            // Linked target verse
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    referenceLabel(bible, ref),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.tertiary
+                                )
+                                TextButton(
+                                    onClick = { open(ref.first.address) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                ) { Text("Read ›") }
+                            }
+                            Text(ref.first.text, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+        }
+        if (ready && subTab == "books") {
+            items(neighbors.take(30), key = { it.target }) { edge ->
+                val targetBook = bible.books[edge.target - 1]
+                val fraction = (edge.count.toFloat() / maxNeighborCount).coerceIn(0.06f, 1f)
+                Surface(
+                    onClick = { to = edge.target; subTab = "bridges" },
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(
+                        if (edge.target == to) 1.5.dp else 1.dp,
+                        if (edge.target == to) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    )
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(targetBook.name, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.titleMedium)
+                            Text("${edge.count} links", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        }
+                        Box(
+                            Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                        ) {
+                            Box(
+                                Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(RoundedCornerShape(4.dp))
+                                    .background(if (edge.target <= 39) atlasForest else atlasTerracotta)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            TextButton(onClick = { uri.openUri("https://crossreferences.org/project/data/") }) {
+                Text("Source: CrossReferences.org · BSB v2.3 · CC BY 4.0", style = MaterialTheme.typography.labelSmall)
             }
         }
     }
@@ -222,14 +413,22 @@ private fun Picker(label: String, books: List<Book>, selected: Int, modifier: Mo
     var expanded by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     Box(modifier) {
-        TextButton(onClick = { expanded = true }) { Text(label + " · " + books[selected - 1].name) }
+        OutlinedButton(
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Text("$label: ${books[selected - 1].abbreviation} ▾", maxLines = 1, softWrap = false)
+        }
         DropdownMenu(expanded, { expanded = false }, modifier = Modifier.heightIn(max = 400.dp)) {
             OutlinedTextField(query, { query = it }, label = { Text("Find a Book") }, singleLine = true, modifier = Modifier.width(220.dp))
-            books.filter { it.name.contains(query.trim(), true) }.forEach { book -> DropdownMenuItem(text = { Text(book.name) }, onClick = {
-                choose(book.id)
-                query = ""
-                expanded = false
-            }) }
+            books.filter { it.name.contains(query.trim(), true) }.forEach { book ->
+                DropdownMenuItem(text = { Text(book.name) }, onClick = {
+                    choose(book.id)
+                    query = ""
+                    expanded = false
+                })
+            }
         }
     }
 }

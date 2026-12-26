@@ -1,6 +1,7 @@
 package com.scriptureatlas.app
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -26,7 +27,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathFillType
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -38,8 +38,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -140,7 +142,12 @@ internal val atlasJourneys = listOf(
 
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Address) -> Unit) {
+internal fun BiblicalAtlas(
+    bible: Scripture,
+    destination: String?,
+    open: (Address) -> Unit,
+    back: () -> Unit = {}
+) {
     val context = LocalContext.current
     val uri = LocalUriHandler.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -158,10 +165,10 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
     }
     var layer by rememberSaveable {
         mutableStateOf(
-            AtlasLayer.entries.find { it.name == prefs.getString("layer", null) } ?: AtlasLayer.HYBRID
+            AtlasLayer.entries.find { it.name == prefs.getString("layer", null) } ?: AtlasLayer.SATELLITE
         )
     }
-    var parchmentBlend by rememberSaveable { mutableFloatStateOf(0.20f) }
+    var fullScreen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("All") }
     var journeyId by rememberSaveable { mutableStateOf(atlasJourneys.firstOrNull { it.id == destination }?.id) }
@@ -173,29 +180,31 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
     var stop by rememberSaveable { mutableIntStateOf(0) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf(prefs.getStringSet("saved", emptySet()).orEmpty().toSet()) }
-    var lon by rememberSaveable { mutableFloatStateOf(22.5f) }
-    var lat by rememberSaveable { mutableFloatStateOf(33.5f) }
-    var zoom by rememberSaveable { mutableFloatStateOf(1f) }
+    var lon by rememberSaveable { mutableFloatStateOf(35.23f) }
+    var lat by rememberSaveable { mutableFloatStateOf(31.78f) }
+    var zoom by rememberSaveable { mutableFloatStateOf(3f) }
     var viewport by remember { mutableStateOf(Size(1f, 1f)) }
     var clusterIds by remember { mutableStateOf(emptyList<String>()) }
     var tileVersion by remember { mutableIntStateOf(0) }
     var tilesOffline by remember { mutableStateOf(false) }
     val places = data?.places.orEmpty()
-    val useMercator = layer != AtlasLayer.PARCHMENT
+    val useMercator = layer != AtlasLayer.OFFLINE
 
-    fun select(place: AtlasPlace, level: Float = 5f) {
+    BackHandler(fullScreen) { fullScreen = false }
+
+    fun select(place: AtlasPlace, level: Float = 24f) {
         keyboard?.hide()
         clusterIds = emptyList()
         selectedId = place.id
         lon = place.coordinate.x
         lat = place.coordinate.y
-        zoom = level
+        zoom = level.coerceIn(ATLAS_MIN_ZOOM, ATLAS_MAX_ZOOM)
     }
 
     LaunchedEffect(data, destination) {
         if (selectedId == null && destination != null) {
             places.firstOrNull { it.name.equals(stops.firstOrNull()?.name ?: destination, true) }
-                ?.let { select(it) }
+                ?.let { select(it, 64f) }
         }
     }
 
@@ -209,7 +218,7 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
                 val startLon = lon
                 val startLat = lat
                 val startZoom = zoom
-                val endZoom = 6f
+                val endZoom = 32f
                 val steps = 16
                 for (frame in 1..steps) {
                     val t = frame / steps.toFloat()
@@ -226,28 +235,47 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
     }
 
     val focus = Offset(lon, lat)
-    val neededTiles = remember(layer, focus, viewport, zoom) {
-        if (layer == AtlasLayer.PARCHMENT) emptyList()
-        else visibleMapTiles(focus, viewport, zoom)
+    val currentTileZ = remember(viewport, zoom) { mercatorTileZoom(viewport, zoom) }
+
+    val baseTiles = remember(layer, focus, viewport, zoom) {
+        when (layer) {
+            AtlasLayer.SATELLITE -> visibleMapTiles(focus, viewport, zoom, TileSource.ESRI_IMAGERY)
+            AtlasLayer.STREETS -> visibleMapTiles(focus, viewport, zoom, TileSource.CARTO_STREETS)
+            AtlasLayer.OFFLINE -> emptyList()
+        }
+    }
+    val roadOverlayTiles = remember(layer, focus, viewport, zoom, currentTileZ) {
+        if (layer == AtlasLayer.SATELLITE && currentTileZ >= 10) {
+            visibleMapTiles(focus, viewport, zoom, TileSource.ESRI_ROADS)
+        } else emptyList()
+    }
+    val labelOverlayTiles = remember(layer, focus, viewport, zoom, currentTileZ) {
+        if (layer == AtlasLayer.SATELLITE && currentTileZ >= 4) {
+            visibleMapTiles(focus, viewport, zoom, TileSource.ESRI_LABELS)
+        } else emptyList()
     }
 
-    // Decoupled tile fetcher: does NOT cancel in-flight tile downloads on every pan/zoom frame.
-    LaunchedEffect(neededTiles, layer) {
-        if (layer == AtlasLayer.PARCHMENT || neededTiles.isEmpty()) {
+    // Decoupled tile fetcher: loads base imagery + crisp modern roads & labels without canceling in-flight requests
+    LaunchedEffect(baseTiles, roadOverlayTiles, labelOverlayTiles, layer) {
+        if (layer == AtlasLayer.OFFLINE) {
             tilesOffline = false
             return@LaunchedEffect
         }
-        val missing = neededTiles.filter { AtlasTileCache.peek(it) == null && !AtlasTileCache.isInFlight(it) }
+        val allNeeded = baseTiles + roadOverlayTiles + labelOverlayTiles
+        if (allNeeded.isEmpty()) return@LaunchedEffect
+        val missing = allNeeded.filter { AtlasTileCache.peek(it) == null && !AtlasTileCache.isInFlight(it) }
         if (missing.isEmpty()) return@LaunchedEffect
-        delay(60)
+        delay(45)
         for (key in missing) {
             scope.launch {
                 val bmp = AtlasTileCache.load(context, key)
                 if (bmp != null) {
-                    tilesOffline = false
+                    if (key.source == TileSource.ESRI_IMAGERY || key.source == TileSource.CARTO_STREETS) {
+                        tilesOffline = false
+                    }
                     tileVersion++
-                } else {
-                    val anyCached = neededTiles.any { AtlasTileCache.peekWithParentFallback(it) != null }
+                } else if (key.source == TileSource.ESRI_IMAGERY || key.source == TileSource.CARTO_STREETS) {
+                    val anyCached = baseTiles.any { AtlasTileCache.peekWithParentFallback(it) != null }
                     if (!anyCached) tilesOffline = true
                 }
             }
@@ -256,6 +284,7 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
 
     val transform = rememberTransformableState { change, drag, _ ->
         touring = false
+        val nextZoom = (zoom * change).coerceIn(ATLAS_MIN_ZOOM, ATLAS_MAX_ZOOM)
         if (useMercator) {
             val world = mercatorWorldPixels(viewport, zoom).toDouble().coerceAtLeast(256.0)
             val nextMx = (lonToMercatorX(lon.toDouble()) - drag.x / world).coerceIn(lonToMercatorX(-12.0), lonToMercatorX(57.0))
@@ -267,7 +296,7 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
             lon = (lon - drag.x / (.84f * scale)).coerceIn(-12f, 57f)
             lat = (lat + drag.y / scale).coerceIn(15f, 52f)
         }
-        zoom = (zoom * change).coerceIn(1f, 18f)
+        zoom = nextZoom
     }
 
     val matching = remember(places, filter, query, saved) {
@@ -302,7 +331,6 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
             }
         }
     }
-    // Precomputed Web Mercator land polygons in [0..1] world space for pixel-exact alignment over Sentinel-2 tiles
     val mercatorLandPaths = remember(data) {
         data?.land.orEmpty().map { polygon ->
             Path().apply {
@@ -319,60 +347,375 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
         }
     }
     val measurer = rememberTextMeasurer()
+    val markers = if (journey) journeyPlaces else matching
+    val density = LocalDensity.current
+    val clusterRadius = with(density) { maxOf(12.dp.toPx(), 12.sp.toPx()) }
+    val markerSpacing = 2 * clusterRadius + with(density) { 6.dp.toPx() }
+    val clusters = remember(markers, focus, viewport, zoom, markerSpacing, selectedId, useMercator) {
+        if (useMercator) mercatorMarkerClusters(markers, focus, viewport, zoom, markerSpacing, selectedId)
+        else markerClusters(markers, focus, viewport, zoom, markerSpacing, selectedId)
+    }
+
+    @Composable
+    fun AtlasMapViewport(modifier: Modifier) {
+        val mapDescription = "Interactive Biblical Atlas in ${layer.label} view (${atlasZoomLabel(currentTileZ)} scale) showing ${markers.size} place identifications."
+        Box(modifier) {
+            Canvas(
+                Modifier.fillMaxSize().background(Color(0xFF0E2938))
+                    .semantics { contentDescription = mapDescription }
+                    .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
+                    .pointerInput(clusters, journeyId, zoom, fullScreen) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                touring = false
+                                zoom = (zoom * 2.2f).coerceAtMost(ATLAS_MAX_ZOOM)
+                            },
+                            onTap = { tap ->
+                                touring = false
+                                val cluster = clusters.minByOrNull { (it.point - tap).getDistanceSquared() }
+                                    ?.takeIf { (it.point - tap).getDistance() < maxOf(24.dp.toPx(), clusterRadius) }
+                                if (cluster != null && cluster.places.size == 1) {
+                                    val place = cluster.places.single()
+                                    if (journey) stops.indexOfFirst { it.name == place.name }.takeIf { it >= 0 }?.let { stop = it }
+                                    select(place, maxOf(zoom, 24f))
+                                } else if (cluster != null) {
+                                    if (zoom < 1024f) {
+                                        val avgLon = cluster.places.map { it.coordinate.x }.average().toFloat()
+                                        val avgLat = cluster.places.map { it.coordinate.y }.average().toFloat()
+                                        lon = avgLon
+                                        lat = avgLat
+                                        zoom = (zoom * 2.5f).coerceAtMost(ATLAS_MAX_ZOOM)
+                                    } else {
+                                        selectedId = null
+                                        clusterIds = cluster.places.map { it.id }
+                                    }
+                                } else {
+                                    clusterIds = emptyList()
+                                    if (fullScreen) selectedId = null
+                                }
+                            }
+                        )
+                    }.transformable(transform, canPan = { fullScreen || zoom > 1f || abs(it.x) > abs(it.y) })
+            ) {
+                val redrawTrigger = tileVersion
+                if (redrawTrigger < 0) return@Canvas
+
+                if (!useMercator) {
+                    val scale = atlasScale(size, zoom)
+                    withTransform({
+                        translate(size.width / 2f - focus.x * .84f * scale, size.height / 2f + focus.y * scale)
+                        scale(scale, scale, pivot = Offset.Zero)
+                    }) {
+                        for (shape in landPaths) drawPath(shape, Color(0xFFCBB78A))
+                    }
+                } else {
+                    val world = mercatorWorldPixels(size, zoom)
+                    val originX = (size.width / 2f - lonToMercatorX(focus.x.toDouble()) * world).toFloat()
+                    val originY = (size.height / 2f - latToMercatorY(focus.y.toDouble()) * world).toFloat()
+
+                    // Offline vector coastline base beneath satellite/street tiles
+                    withTransform({
+                        translate(originX, originY)
+                        scale(world, world, pivot = Offset.Zero)
+                    }) {
+                        for (shape in mercatorLandPaths) drawPath(shape, Color(0xFFCBB78A))
+                    }
+
+                    fun drawTileList(keys: List<MapTileKey>) {
+                        for (key in keys) {
+                            val resolved = AtlasTileCache.peekWithParentFallback(key) ?: continue
+                            val n = 2.0.pow(key.z).toFloat()
+                            val tileSize = world / n
+                            val left = originX + key.x * tileSize
+                            val top = originY + key.y * tileSize
+                            val dstW = ceil(tileSize).toInt().coerceAtLeast(1) + 1
+                            val dstH = ceil(tileSize).toInt().coerceAtLeast(1) + 1
+                            drawImage(
+                                image = resolved.bitmap,
+                                srcOffset = resolved.srcOffset,
+                                srcSize = resolved.srcSize,
+                                dstOffset = IntOffset(floor(left).toInt(), floor(top).toInt()),
+                                dstSize = IntSize(dstW, dstH)
+                            )
+                        }
+                    }
+
+                    drawTileList(baseTiles)
+                    if (roadOverlayTiles.isNotEmpty()) drawTileList(roadOverlayTiles)
+                    if (labelOverlayTiles.isNotEmpty()) drawTileList(labelOverlayTiles)
+                }
+
+                fun project(coord: Offset): Offset =
+                    if (useMercator) mercatorPoint(coord, focus, size, zoom)
+                    else atlasPoint(coord, focus, size, zoom)
+
+                if (journey) for ((a, b) in journeyPlaces.zipWithNext()) {
+                    drawLine(
+                        atlasGold,
+                        project(a.coordinate),
+                        project(b.coordinate),
+                        3.5.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(), 5.dp.toPx()))
+                    )
+                }
+                for (marker in clusters) {
+                    val highlighted = marker.places.any { it.id == selectedId }
+                    val multi = marker.places.size > 1
+                    drawCircle(atlasIvory, if (multi) clusterRadius else 7.5.dp.toPx(), marker.point)
+                    drawCircle(
+                        if (highlighted) atlasTerracotta else atlasInk,
+                        if (multi) clusterRadius - 1.5.dp.toPx() else 5.5.dp.toPx(),
+                        marker.point
+                    )
+                    val showLabel = multi || highlighted || (zoom >= 10f && clusters.size <= 30)
+                    if (showLabel) {
+                        val text = if (multi) marker.places.size.toString() else marker.places.first().name
+                        val layout = measurer.measure(
+                            text,
+                            TextStyle(
+                                color = atlasIvory,
+                                background = if (multi) Color.Transparent else atlasInk.copy(alpha = 0.88f),
+                                fontSize = 10.sp,
+                                fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium
+                            )
+                        )
+                        val shift = if (multi) Offset(-layout.size.width / 2f, -layout.size.height / 2f)
+                        else Offset(9.dp.toPx(), -layout.size.height / 2f)
+                        drawText(layout, topLeft = marker.point + shift)
+                    }
+                }
+            }
+
+            // Top-right Full Screen toggle pill (or top bar in full-screen)
+            if (!fullScreen) {
+                Surface(
+                    onClick = { fullScreen = true },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = atlasInk.copy(alpha = 0.88f),
+                    border = BorderStroke(1.dp, atlasGold.copy(alpha = 0.5f))
+                ) {
+                    Text(
+                        "⤢ Full Screen",
+                        color = atlasGold,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            // Top-left scale indicator badge (Street / City / District / Region)
+            if (!fullScreen) {
+                Surface(
+                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    color = atlasInk.copy(alpha = 0.82f),
+                    border = BorderStroke(1.dp, atlasGold.copy(alpha = 0.3f))
+                ) {
+                    Text(
+                        "${atlasZoomLabel(currentTileZ)} · z$currentTileZ",
+                        color = atlasIvory,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // High-contrast floating Zoom + / - / Reset controls
+            Surface(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = atlasInk.copy(alpha = 0.90f),
+                contentColor = atlasIvory,
+                border = BorderStroke(1.dp, atlasGold.copy(alpha = 0.55f))
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    TextButton(
+                        enabled = zoom < ATLAS_MAX_ZOOM,
+                        onClick = { touring = false; zoom = (zoom * 2f).coerceAtMost(ATLAS_MAX_ZOOM) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = atlasGold,
+                            disabledContentColor = atlasGold.copy(alpha = 0.35f)
+                        )
+                    ) { Text("+", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+                    HorizontalDivider(Modifier.width(30.dp), color = atlasGold.copy(alpha = 0.28f))
+                    TextButton(
+                        enabled = zoom > ATLAS_MIN_ZOOM,
+                        onClick = { touring = false; zoom = (zoom / 2f).coerceAtLeast(ATLAS_MIN_ZOOM) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = atlasGold,
+                            disabledContentColor = atlasGold.copy(alpha = 0.35f)
+                        )
+                    ) { Text("−", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+                    HorizontalDivider(Modifier.width(30.dp), color = atlasGold.copy(alpha = 0.28f))
+                    TextButton(
+                        onClick = { touring = false; lon = 35.23f; lat = 31.78f; zoom = 3f; selectedId = null; clusterIds = emptyList() },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = atlasIvory)
+                    ) { Text("Reset", fontSize = 11.sp) }
+                }
+            }
+        }
+    }
+
+    if (fullScreen && data != null) {
+        Box(Modifier.fillMaxSize()) {
+            AtlasMapViewport(Modifier.fillMaxSize())
+
+            // Floating Full-Screen Top Bar
+            Surface(
+                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(12.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = atlasInk.copy(alpha = 0.90f),
+                border = BorderStroke(1.dp, atlasGold.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TextButton(
+                        onClick = { fullScreen = false },
+                        colors = ButtonDefaults.textButtonColors(contentColor = atlasGold)
+                    ) { Text("‹ Exit Full Screen", maxLines = 1, softWrap = false) }
+                    AtlasLayer.entries.forEach { option ->
+                        val active = layer == option
+                        FilterChip(
+                            selected = active,
+                            onClick = {
+                                layer = option
+                                prefs.edit().putString("layer", option.name).apply()
+                            },
+                            label = { Text(option.label, maxLines = 1, softWrap = false) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = atlasGold,
+                                selectedLabelColor = atlasInk,
+                                labelColor = atlasIvory
+                            )
+                        )
+                    }
+                    Text(
+                        "${atlasZoomLabel(currentTileZ)} · z$currentTileZ",
+                        color = atlasIvory.copy(alpha = 0.8f),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
+                }
+            }
+
+            // Floating bottom info card for selected place or active journey in full screen
+            selected?.let { place ->
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding()
+                        .padding(start = 12.dp, bottom = 12.dp, end = 78.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = atlasInk.copy(alpha = 0.92f),
+                    contentColor = atlasIvory,
+                    border = BorderStroke(1.dp, atlasGold.copy(alpha = 0.55f))
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(place.name, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.titleMedium, color = atlasGold)
+                            TextButton(
+                                onClick = { selectedId = null },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                colors = ButtonDefaults.textButtonColors(contentColor = atlasIvory)
+                            ) { Text("✕") }
+                        }
+                        Text("Modern: ${place.modern}", style = MaterialTheme.typography.bodySmall, color = atlasIvory)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            place.refs.firstOrNull { bible.verse(it) != null }?.let { ref ->
+                                Button(
+                                    onClick = { fullScreen = false; open(ref) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = atlasGold, contentColor = atlasInk)
+                                ) { Text("Read ${bible.label(ref)}", style = MaterialTheme.typography.labelMedium) }
+                            }
+                            OutlinedButton(
+                                onClick = { zoom = (zoom * 4f).coerceAtMost(ATLAS_MAX_ZOOM); lon = place.coordinate.x; lat = place.coordinate.y },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                border = BorderStroke(1.dp, atlasGold.copy(alpha = 0.6f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = atlasIvory)
+                            ) { Text("Street View", style = MaterialTheme.typography.labelMedium) }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     val showQuickResults = query.isNotBlank() && !journey
     LaunchedEffect(selectedId, clusterIds) {
         if (!journey && (selectedId != null || clusterIds.isNotEmpty())) listState.scrollToItem(1)
     }
-    LazyColumn(state = listState, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        item {
-            CenteredHeading("Biblical Atlas")
-            OutlinedTextField(
-                query, { query = it; journeyId = null; touring = false; selectedId = null; clusterIds = emptyList() },
-                modifier = Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text("Search Places") },
-                trailingIcon = {
-                    if (query.isNotEmpty()) TextButton(onClick = { query = ""; clusterIds = emptyList() }) { Text("Clear") }
-                }
-            )
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                val baseFilters = listOf(
-                    "All" to "All Places", "OT" to "Old Testament",
-                    "NT" to "New Testament", "Saved" to "Saved Places"
-                ) + BiblicalEra.entries.map { it.name to it.title }
-                for ((option, label) in baseFilters) {
-                    FilterChip(filter == option, {
-                        filter = option; journeyId = null; touring = false; selectedId = null; clusterIds = emptyList()
-                        keyboard?.hide()
-                    }, label = { Text(label) })
-                }
-            }
-            if (showQuickResults && selected == null && data != null) {
-                if (matching.isEmpty()) Text("No places match. Try a different name or filter.")
-                else for (place in matching.take(4)) {
-                    Entry(place.name, if (place.modern == place.name) "Show on Map" else place.modern) { select(place) }
-                }
-            }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box {
-                    OutlinedButton(onClick = { journeyMenu = true }) {
-                        Text(route?.title ?: "Choose a Journey")
+
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = back) { Text("‹ Back") }
+            Text("Biblical Atlas", fontFamily = FontFamily.Serif, style = MaterialTheme.typography.titleLarge)
+            TextButton(onClick = { if (data != null) fullScreen = true }) { Text("Full Screen") }
+        }
+        LazyColumn(state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            item {
+                OutlinedTextField(
+                    query, { query = it; journeyId = null; touring = false; selectedId = null; clusterIds = emptyList() },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("Search 628 Biblical & Modern Places") },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) TextButton(onClick = { query = ""; clusterIds = emptyList() }) { Text("Clear") }
                     }
-                    DropdownMenu(expanded = journeyMenu, onDismissRequest = { journeyMenu = false }) {
-                        DropdownMenuItem(text = { Text("Browse All Places") }, onClick = {
-                            journeyId = null; touring = false; selectedId = null; clusterIds = emptyList(); journeyMenu = false
-                        })
-                        for (option in atlasJourneys) DropdownMenuItem(text = { Text(option.title) }, onClick = {
-                            journeyId = option.id; stop = 0; touring = false; query = ""; filter = "All"
-                            selectedId = null; clusterIds = emptyList(); journeyMenu = false
-                            places.firstOrNull { it.name == option.stops.first().name }?.let { select(it) }
-                        })
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    val baseFilters = listOf(
+                        "All" to "All Places", "OT" to "Old Testament",
+                        "NT" to "New Testament", "Saved" to "Saved Places"
+                    ) + BiblicalEra.entries.map { it.name to it.title }
+                    for ((option, label) in baseFilters) {
+                        FilterChip(
+                            selected = filter == option,
+                            onClick = {
+                                filter = option; journeyId = null; touring = false; selectedId = null; clusterIds = emptyList()
+                                keyboard?.hide()
+                            },
+                            label = { Text(label, maxLines = 1, softWrap = false) }
+                        )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (showQuickResults && selected == null && data != null) {
+                    if (matching.isEmpty()) Text("No places match. Try a different name or filter.")
+                    else for (place in matching.take(4)) {
+                        Entry(place.name, if (place.modern == place.name) "Show on Map" else place.modern) { select(place, 64f) }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box {
+                        OutlinedButton(onClick = { journeyMenu = true }) {
+                            Text(route?.title ?: "Journeys ▾", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        DropdownMenu(expanded = journeyMenu, onDismissRequest = { journeyMenu = false }) {
+                            DropdownMenuItem(text = { Text("Browse All Places") }, onClick = {
+                                journeyId = null; touring = false; selectedId = null; clusterIds = emptyList(); journeyMenu = false
+                            })
+                            for (option in atlasJourneys) DropdownMenuItem(text = { Text(option.title) }, onClick = {
+                                journeyId = option.id; stop = 0; touring = false; query = ""; filter = "All"
+                                selectedId = null; clusterIds = emptyList(); journeyMenu = false
+                                places.firstOrNull { it.name == option.stops.first().name }?.let { select(it, 24f) }
+                            })
+                        }
+                    }
                     AtlasLayer.entries.forEach { option ->
                         FilterChip(
                             selected = layer == option,
@@ -380,287 +723,116 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
                                 layer = option
                                 prefs.edit().putString("layer", option.name).apply()
                             },
-                            label = { Text(option.label) }
+                            label = { Text(option.label, maxLines = 1, softWrap = false) }
                         )
                     }
                 }
-            }
-            if (layer == AtlasLayer.HYBRID) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("Then & Now Blend", style = MaterialTheme.typography.labelMedium)
-                    Slider(
-                        value = parchmentBlend,
-                        onValueChange = { parchmentBlend = it },
-                        valueRange = 0f..0.75f,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-            if (failed) Text("The offline atlas could not be opened.")
-            else if (data == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            else {
-                val markers = if (journey) journeyPlaces else matching
-                val density = LocalDensity.current
-                val clusterRadius = with(density) { maxOf(12.dp.toPx(), 12.sp.toPx()) }
-                val markerSpacing = 2 * clusterRadius + with(density) { 6.dp.toPx() }
-                val clusters = remember(markers, focus, viewport, zoom, markerSpacing, selectedId, useMercator) {
-                    if (useMercator) mercatorMarkerClusters(markers, focus, viewport, zoom, markerSpacing, selectedId)
-                    else markerClusters(markers, focus, viewport, zoom, markerSpacing, selectedId)
-                }
-                val mapDescription = "Interactive Biblical Atlas in ${layer.label} view showing ${markers.size} place identifications. Use the searchable list below to select any place."
-                Box(Modifier.fillMaxWidth().height(380.dp).clip(RoundedCornerShape(18.dp))) {
-                    Canvas(
-                        Modifier.fillMaxSize().background(Color(0xFF0E2938))
-                            .semantics { contentDescription = mapDescription }
-                            .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
-                            .pointerInput(clusters, journeyId, zoom) {
-                                detectTapGestures { tap ->
-                                    touring = false
-                                    val cluster = clusters.minByOrNull { (it.point - tap).getDistanceSquared() }
-                                        ?.takeIf { (it.point - tap).getDistance() < maxOf(24.dp.toPx(), clusterRadius) }
-                                    if (cluster != null && cluster.places.size == 1) {
-                                        val place = cluster.places.single()
-                                        if (journey) stops.indexOfFirst { it.name == place.name }.takeIf { it >= 0 }?.let { stop = it }
-                                        select(place, zoom)
-                                    } else if (cluster != null) {
-                                        selectedId = null
-                                        clusterIds = cluster.places.map { it.id }
-                                    } else {
-                                        clusterIds = emptyList()
-                                    }
-                                }
-                            }.transformable(transform, canPan = { zoom > 1f || abs(it.x) > abs(it.y) })
-                    ) {
-                        // Trigger redraw when tile cache updates
-                        val redrawTrigger = tileVersion
-                        if (redrawTrigger < 0) return@Canvas
-
-                        if (!useMercator) {
-                            val scale = atlasScale(size, zoom)
-                            withTransform({
-                                translate(size.width / 2f - focus.x * .84f * scale, size.height / 2f + focus.y * scale)
-                                scale(scale, scale, pivot = Offset.Zero)
-                            }) {
-                                for (shape in landPaths) drawPath(shape, Color(0xFFCBB78A))
-                            }
-                        } else {
-                            val world = mercatorWorldPixels(size, zoom)
-                            val originX = (size.width / 2f - lonToMercatorX(focus.x.toDouble()) * world).toFloat()
-                            val originY = (size.height / 2f - latToMercatorY(focus.y.toDouble()) * world).toFloat()
-
-                            // Instant offline vector land base in exact Web Mercator coordinates
-                            withTransform({
-                                translate(originX, originY)
-                                scale(world, world, pivot = Offset.Zero)
-                            }) {
-                                for (shape in mercatorLandPaths) drawPath(shape, Color(0xFFCBB78A))
-                            }
-
-                            // Crisp Web Mercator satellite tiles with seamless parent-tile fallback
-                            for (key in neededTiles) {
-                                val resolved = AtlasTileCache.peekWithParentFallback(key) ?: continue
-                                val n = 2.0.pow(key.z).toFloat()
-                                val tileSize = world / n
-                                val left = originX + key.x * tileSize
-                                val top = originY + key.y * tileSize
-                                val dstW = ceil(tileSize).toInt().coerceAtLeast(1) + 1
-                                val dstH = ceil(tileSize).toInt().coerceAtLeast(1) + 1
-                                drawImage(
-                                    image = resolved.bitmap,
-                                    srcOffset = resolved.srcOffset,
-                                    srcSize = resolved.srcSize,
-                                    dstOffset = IntOffset(floor(left).toInt(), floor(top).toInt()),
-                                    dstSize = IntSize(dstW, dstH)
-                                )
-                            }
-
-                            // Hybrid "Then & Now" parchment blend overlay aligned pixel-for-pixel in Web Mercator
-                            if (layer == AtlasLayer.HYBRID && parchmentBlend > 0.01f) {
-                                withTransform({
-                                    translate(originX, originY)
-                                    scale(world, world, pivot = Offset.Zero)
-                                }) {
-                                    for (shape in mercatorLandPaths) {
-                                        drawPath(shape, Color(0xFFD6C296).copy(alpha = parchmentBlend))
-                                        drawPath(
-                                            shape,
-                                            atlasGold.copy(alpha = (parchmentBlend + 0.25f).coerceAtMost(0.8f)),
-                                            style = Stroke(width = (1.2f / world).coerceAtLeast(0.00005f))
-                                        )
-                                    }
+                Spacer(Modifier.height(6.dp))
+                if (failed) Text("The offline atlas could not be opened.")
+                else if (data == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else {
+                    AtlasMapViewport(Modifier.fillMaxWidth().height(410.dp).clip(RoundedCornerShape(18.dp)))
+                    val attribution = when {
+                        layer == AtlasLayer.OFFLINE -> "Offline Parchment Basemap · Natural Earth"
+                        tilesOffline -> "Map tiles offline · Showing Natural Earth parchment basemap"
+                        layer == AtlasLayer.STREETS -> "Street Map: © OpenStreetMap contributors · © CARTO"
+                        else -> "Satellite & Labels: Esri, Maxar, Earthstar Geographics, TomTom · Pinch or double-tap to street level"
+                    }
+                    Text(attribution, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                    if (journey) {
+                        Text("Dashed gold line connects selected Scripture stops in order.", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "Stop " + (stop + 1) + " of " + stops.size + " · " + stops[stop.coerceIn(stops.indices)].name,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                if (!touring && stop >= stops.lastIndex) stop = 0
+                                touring = !touring
+                            }) { Text(if (touring) "Pause Tour" else "Play Tour") }
+                            TextButton(enabled = stop > 0, onClick = {
+                                touring = false
+                                stop--
+                                places.firstOrNull { it.name == stops[stop.coerceIn(stops.indices)].name }?.let { select(it, 32f) }
+                            }) { Text("‹ Previous") }
+                            TextButton(enabled = stop < stops.lastIndex, onClick = {
+                                touring = false
+                                stop++
+                                places.firstOrNull { it.name == stops[stop.coerceIn(stops.indices)].name }?.let { select(it, 32f) }
+                            }) { Text("Next ›") }
+                            bible.resolve(stops[stop.coerceIn(stops.indices)].passage)?.let { address ->
+                                OutlinedButton(onClick = { touring = false; open(address) }) {
+                                    Text("Read " + stops[stop.coerceIn(stops.indices)].passage)
                                 }
                             }
                         }
-
-                        fun project(coord: Offset): Offset =
-                            if (useMercator) mercatorPoint(coord, focus, size, zoom)
-                            else atlasPoint(coord, focus, size, zoom)
-
-                        if (journey) for ((a, b) in journeyPlaces.zipWithNext()) {
-                            drawLine(
-                                Color(0xFFAA6548),
-                                project(a.coordinate),
-                                project(b.coordinate),
-                                3.dp.toPx(),
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(), 5.dp.toPx()))
-                            )
-                        }
-                        for (marker in clusters) {
-                            val highlighted = marker.places.any { it.id == selectedId }
-                            val multi = marker.places.size > 1
-                            drawCircle(atlasIvory, if (multi) clusterRadius else 7.5.dp.toPx(), marker.point)
-                            drawCircle(
-                                if (highlighted) Color(0xFFAA6548) else atlasInk,
-                                if (multi) clusterRadius - 1.5.dp.toPx() else 5.5.dp.toPx(),
-                                marker.point
-                            )
-                            val showLabel = multi || highlighted || (layer == AtlasLayer.HYBRID && zoom >= 4.5f && clusters.size <= 35)
-                            if (showLabel) {
-                                val text = if (multi) marker.places.size.toString() else marker.places.first().name
-                                val layout = measurer.measure(
-                                    text,
-                                    TextStyle(
-                                        color = atlasIvory,
-                                        background = if (multi) Color.Transparent else atlasInk.copy(alpha = 0.86f),
-                                        fontSize = 10.sp,
-                                        fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                )
-                                val shift = if (multi) Offset(-layout.size.width / 2f, -layout.size.height / 2f)
-                                else Offset(9.dp.toPx(), -layout.size.height / 2f)
-                                drawText(layout, topLeft = marker.point + shift)
-                            }
-                        }
-                    }
-
-                    // Compact floating zoom + reset controls tucked into bottom-right corner
-                    Surface(
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        color = atlasInk.copy(alpha = 0.88f),
-                        contentColor = atlasIvory,
-                        border = BorderStroke(1.dp, atlasGold.copy(alpha = 0.45f))
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            TextButton(
-                                enabled = zoom < 18f,
-                                onClick = { touring = false; zoom = (zoom * 1.5f).coerceAtMost(18f) },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                                colors = ButtonDefaults.textButtonColors(contentColor = atlasGold)
-                            ) { Text("+", fontSize = 18.sp) }
-                            HorizontalDivider(Modifier.width(28.dp), color = atlasGold.copy(alpha = 0.25f))
-                            TextButton(
-                                enabled = zoom > 1f,
-                                onClick = { touring = false; zoom = (zoom / 1.5f).coerceAtLeast(1f) },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                                colors = ButtonDefaults.textButtonColors(contentColor = atlasGold)
-                            ) { Text("−", fontSize = 18.sp) }
-                            HorizontalDivider(Modifier.width(28.dp), color = atlasGold.copy(alpha = 0.25f))
-                            TextButton(
-                                onClick = { touring = false; lon = 22.5f; lat = 33.5f; zoom = 1f; selectedId = null; clusterIds = emptyList() },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                colors = ButtonDefaults.textButtonColors(contentColor = atlasIvory)
-                            ) { Text("Reset", fontSize = 10.sp) }
-                        }
                     }
                 }
-                val attribution = when {
-                    layer == AtlasLayer.PARCHMENT -> "Offline Parchment Basemap · Natural Earth"
-                    tilesOffline -> "Aerial imagery offline · Showing Natural Earth parchment basemap"
-                    else -> "Aerial Imagery: Sentinel-2 cloudless by EOX (CC BY 4.0) · Basemap: Natural Earth"
+            }
+            if (clusterIds.isNotEmpty()) item {
+                TextButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) { Text("↑ Back to Map") }
+                Heading("Places in This Group")
+                for (place in places.filter { it.id in clusterIds }) {
+                    Entry(place.name, place.modern) {
+                        if (journey) stops.indexOfFirst { it.name == place.name }.takeIf { it >= 0 }?.let { stop = it }
+                        select(place, maxOf(zoom * 2f, 256f))
+                    }
                 }
-                Text(attribution, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (journey) {
-                    Text("Dashed lines connect selected Scripture stops in order.", style = MaterialTheme.typography.bodySmall)
-                    Text(
-                        "Stop " + (stop + 1) + " of " + stops.size + " · " + stops[stop.coerceIn(stops.indices)].name,
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            if (!touring && stop >= stops.lastIndex) stop = 0
-                            touring = !touring
-                        }) { Text(if (touring) "Pause Tour" else "Play Tour") }
-                        TextButton(enabled = stop > 0, onClick = {
-                            touring = false
-                            stop--
-                            places.firstOrNull { it.name == stops[stop.coerceIn(stops.indices)].name }?.let { select(it) }
-                        }) { Text("‹ Previous") }
-                        TextButton(enabled = stop < stops.lastIndex, onClick = {
-                            touring = false
-                            stop++
-                            places.firstOrNull { it.name == stops[stop.coerceIn(stops.indices)].name }?.let { select(it) }
-                        }) { Text("Next ›") }
-                        bible.resolve(stops[stop.coerceIn(stops.indices)].passage)?.let { address ->
-                            OutlinedButton(onClick = { touring = false; open(address) }) {
-                                Text("Read " + stops[stop.coerceIn(stops.indices)].passage)
+            }
+            selected?.let { place ->
+                item {
+                    Card {
+                        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                TextButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) { Text("↑ Back to Map") }
+                                TextButton(onClick = {
+                                    lon = place.coordinate.x; lat = place.coordinate.y; zoom = 4096f
+                                    scope.launch { listState.animateScrollToItem(0) }
+                                }) { Text("Zoom to Street") }
                             }
+                            CenteredHeading(place.name)
+                            Text("Modern Identification · " + place.modern)
+                            Text(String.format(Locale.ROOT, "%.4f°, %.4f°", place.coordinate.y, place.coordinate.x),
+                                style = MaterialTheme.typography.bodySmall)
+                            if (place.approximate) Text("This marker represents a wider area or route.", style = MaterialTheme.typography.bodySmall)
+                            if (place.possible) Text("This is a possible identification. See the source for alternatives.", style = MaterialTheme.typography.bodySmall)
+                            if (place.alternatives > 1) Text("The source lists " + place.alternatives + " candidate locations.", style = MaterialTheme.typography.bodySmall)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = {
+                                    saved = if (place.id in saved) saved - place.id else saved + place.id
+                                    prefs.edit().putStringSet("saved", saved).apply()
+                                }) { Text(if (place.id in saved) "Remove Saved Place" else "Save Place") }
+                                TextButton(onClick = {
+                                    uri.openUri("https://www.google.com/maps/search/?api=1&query=" +
+                                        place.coordinate.y + "%2C" + place.coordinate.x)
+                                }) { Text("Open in Maps") }
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                for (ref in place.refs.asSequence().filter { bible.verse(it) != null }.take(6)) {
+                                    OutlinedButton(onClick = { open(ref) }) { Text(bible.label(ref)) }
+                                }
+                            }
+                            TextButton(onClick = {
+                                uri.openUri("https://www.openbible.info/geo/ancient/" + place.id.substringBefore('/') + "/" + place.slug)
+                            }) { Text("Identification Source · OpenBible.info") }
                         }
                     }
                 }
             }
-        }
-        if (clusterIds.isNotEmpty()) item {
-            TextButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) { Text("↑ Back to Map") }
-            Heading("Places in This Group")
-            for (place in places.filter { it.id in clusterIds }) {
+            item {
+                Text(
+                    matching.size.toString() + " place identifications · OpenBible.info, CC BY 4.0",
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+            items(
+                if (journey) journeyPlaces.distinctBy { it.id } else if (showQuickResults && selected == null) matching.drop(4) else matching,
+                key = { it.id }
+            ) { place ->
                 Entry(place.name, place.modern) {
                     if (journey) stops.indexOfFirst { it.name == place.name }.takeIf { it >= 0 }?.let { stop = it }
-                    select(place, (zoom * 2f).coerceAtMost(18f))
+                    select(place, 64f)
                 }
-            }
-        }
-        selected?.let { place ->
-            item {
-                Card {
-                    Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) { Text("↑ Back to Map") }
-                        CenteredHeading(place.name)
-                        Text("Modern Identification · " + place.modern)
-                        Text(String.format(Locale.ROOT, "%.4f°, %.4f°", place.coordinate.y, place.coordinate.x),
-                            style = MaterialTheme.typography.bodySmall)
-                        if (place.approximate) Text("This marker represents a wider area or route.", style = MaterialTheme.typography.bodySmall)
-                        if (place.possible) Text("This is a possible identification. See the source for alternatives.", style = MaterialTheme.typography.bodySmall)
-                        if (place.alternatives > 1) Text("The source lists " + place.alternatives + " candidate locations.", style = MaterialTheme.typography.bodySmall)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = {
-                                saved = if (place.id in saved) saved - place.id else saved + place.id
-                                prefs.edit().putStringSet("saved", saved).apply()
-                            }) { Text(if (place.id in saved) "Remove Saved Place" else "Save Place") }
-                            TextButton(onClick = {
-                                uri.openUri("https://www.google.com/maps/search/?api=1&query=" +
-                                    place.coordinate.y + "%2C" + place.coordinate.x)
-                            }) { Text("Open in Maps") }
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for (ref in place.refs.asSequence().filter { bible.verse(it) != null }.take(6)) {
-                                OutlinedButton(onClick = { open(ref) }) { Text(bible.label(ref)) }
-                            }
-                        }
-                        TextButton(onClick = {
-                            uri.openUri("https://www.openbible.info/geo/ancient/" + place.id.substringBefore('/') + "/" + place.slug)
-                        }) { Text("Identification Source · OpenBible.info") }
-                    }
-                }
-            }
-        }
-        item {
-            Text(
-                matching.size.toString() + " place identifications · OpenBible.info, CC BY 4.0",
-                style = MaterialTheme.typography.labelMedium
-            )
-        }
-        items(
-            if (journey) journeyPlaces.distinctBy { it.id } else if (showQuickResults && selected == null) matching.drop(4) else matching,
-            key = { it.id }
-        ) { place ->
-            Entry(place.name, place.modern) {
-                if (journey) stops.indexOfFirst { it.name == place.name }.takeIf { it >= 0 }?.let { stop = it }
-                select(place)
             }
         }
     }

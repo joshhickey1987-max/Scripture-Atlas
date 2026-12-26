@@ -74,18 +74,30 @@ class UpgradeTest {
         }
     }
 
-    @Test fun aerialTileMathContainsJerusalemAndProducesHttpsEoxUrls() {
+    @Test fun aerialTileMathReachesStreetLevelAndProducesValidTileUrls() {
         val jerusalem = Offset(35.234167f, 31.776667f)
-        val tiles = visibleMapTiles(jerusalem, Size(800f, 600f), 6f)
-        assertTrue(tiles.isNotEmpty() && tiles.size <= 64)
+        val viewport = Size(800f, 600f)
+        val tiles = visibleMapTiles(jerusalem, viewport, 6f, TileSource.ESRI_IMAGERY)
+        assertTrue(tiles.isNotEmpty() && tiles.size <= 80)
         val containsJerusalem = tiles.any { key ->
             val b = tileBounds(key)
             jerusalem.x in b.westLon..b.eastLon && jerusalem.y in b.southLat..b.northLat
         }
         assertTrue("Visible tiles should cover Jerusalem", containsJerusalem)
-        val url = sentinelTileUrl(tiles.first())
-        assertTrue(url.startsWith("https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/GoogleMapsCompatible/"))
-        assertTrue(url.endsWith(".jpg"))
+        assertEquals(18, mercatorTileZoom(viewport, ATLAS_MAX_ZOOM))
+        assertEquals("Street", atlasZoomLabel(17))
+        assertTrue(tileUrl(tiles.first()).startsWith("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/"))
+        val streetKey = tiles.first().copy(source = TileSource.CARTO_STREETS)
+        assertTrue(tileUrl(streetKey).contains(".basemaps.cartocdn.com/rastertiles/voyager/"))
+    }
+
+    @Test fun splitConnectionsWheelSeparatesGenesisAndRevelationCleanly() {
+        val center = Offset(200f, 200f)
+        val gen = networkPoint(1, center, 120f)
+        val rev = networkPoint(66, center, 120f)
+        assertTrue("Genesis should sit on OT right arc", gen.x > center.x)
+        assertTrue("Revelation should sit on NT left arc", rev.x < center.x)
+        assertTrue("Genesis and Revelation must stay well separated", (gen - rev).getDistance() > 45f)
     }
 
     @Test fun groundedStudyPromptIncludesVerseChronologyAndReferences() {
@@ -114,16 +126,25 @@ class UpgradeTest {
         assertEquals(jerusalem.y.toDouble(), mercatorYToLat(latToMercatorY(jerusalem.y.toDouble())), 1e-4)
     }
 
-    @Test fun studyRagExtractsKeywordsAndEmbeddedReferences() {
+    @Test fun studyRagExtractsKeywordsIntentSynonymsAndReferences() {
         val keywords = extractStudyKeywords("How do Haggai and Ezra line up during the exile?")
         assertTrue("haggai" in keywords && "ezra" in keywords && "exile" in keywords)
         assertFalse("how" in keywords || "the" in keywords)
+        val expanded = expandStudyKeywords(extractStudyKeywords("What does the Bible say about anxiety?"))
+        assertTrue("peace" in expanded && "fear" in expanded)
         val parser = ReferenceParser(listOf(Book(27, "Daniel", "Dan", 12), Book(43, "John", "John", 21)))
-        assertEquals(VerseRange(Address(27, 7, 13), null), findEmbeddedReference("What does Daniel 7:13 mean?", parser))
-        assertEquals(VerseRange(Address(43, 3, 16), 18), findEmbeddedReference("Explain John 3:16-18 please", parser))
+        val ref = findEmbeddedReference("What does Daniel 7:13 mean?", parser)
+        assertEquals(VerseRange(Address(27, 7, 13), null), ref)
+        assertEquals(StudyIntent.PASSAGE_EXEGESIS, classifyStudyIntent("What does Daniel 7:13 mean?", ref, listOf(27), 0, 0))
+        assertEquals(StudyIntent.TIMELINE_HISTORY, classifyStudyIntent("How do Haggai and Ezra line up in time?", null, listOf(37, 15), 0, 0))
+        assertEquals(StudyIntent.THEOLOGY_TOPIC, classifyStudyIntent("What does the Bible say about anxiety?", null, emptyList(), 0, 0))
     }
 
-    @Test fun speechChunksGroupVersesSmoothlyAndTrackVerseOffsets() {
+    @Test fun speechNormalizationAndChunkingSmoothScriptureForNarration() {
+        assertEquals(
+            "The Lord is my shepherd, I shall not want.",
+            normalizeVerseForNaturalSpeech("The LORD is my shepherd; I shall not want.[1]")
+        )
         val verses = listOf(
             Verse(101, Address(19, 23, 1), "The LORD is my shepherd; I shall not want."),
             Verse(102, Address(19, 23, 2), "He makes me lie down in green pastures; He leads me beside quiet waters."),
@@ -131,6 +152,7 @@ class UpgradeTest {
         )
         val chunks = buildSpeechChunks(verses, targetLength = 100)
         assertEquals(2, chunks.size)
+        assertTrue(chunks.first().text.contains("The Lord is my shepherd,"))
         assertEquals(101, chunks.first().verseIdAt(0))
         val secondSpan = chunks.first().spans[1]
         assertEquals(102, chunks.first().verseIdAt(secondSpan.startOffset + 2))

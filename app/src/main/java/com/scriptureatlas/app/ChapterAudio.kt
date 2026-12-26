@@ -51,10 +51,32 @@ internal data class SpeechChunk(
 }
 
 /**
- * Joins adjacent verses into smooth natural sentence/paragraph chunks so narration flows
+ * Normalizes Scripture text for natural human-like spoken prosody without altering displayed text:
+ * - Converts all-caps LORD / GOD to natural title case so TTS never shouts or spells letters
+ * - Replaces harsh em-dashes / bracketed footnote markers with smooth breath punctuation
+ */
+internal fun normalizeVerseForNaturalSpeech(raw: String): String {
+    var s = raw.trim()
+    if (s.isEmpty()) return ""
+    s = s.replace(Regex("\\[[^\\]]{1,4}\\]"), "")
+    s = s.replace("†", "").replace("*", "")
+    s = s.replace(Regex("\\bLORD'S\\b"), "Lord's")
+        .replace(Regex("\\bLORD’S\\b"), "Lord’s")
+        .replace(Regex("\\bLORD\\b"), "Lord")
+        .replace(Regex("\\bGOD'S\\b"), "God's")
+        .replace(Regex("\\bGOD’S\\b"), "God’s")
+        .replace(Regex("\\bGOD\\b"), "God")
+    s = s.replace("—", ", ").replace("–", ", ").replace("--", ", ")
+    s = s.replace(Regex("\\s*;\\s*"), ", ")
+    s = s.replace(Regex("\\s{2,}"), " ")
+    return s.trim()
+}
+
+/**
+ * Joins adjacent verses into smooth natural paragraph chunks so narration flows
  * smoothly across verse boundaries without artificial pauses mid-sentence.
  */
-internal fun buildSpeechChunks(verses: List<Verse>, targetLength: Int = 460): List<SpeechChunk> {
+internal fun buildSpeechChunks(verses: List<Verse>, targetLength: Int = 620): List<SpeechChunk> {
     if (verses.isEmpty()) return emptyList()
     val chunks = mutableListOf<SpeechChunk>()
     val currentText = StringBuilder()
@@ -69,7 +91,7 @@ internal fun buildSpeechChunks(verses: List<Verse>, targetLength: Int = 460): Li
     }
 
     for (verse in verses) {
-        val clean = verse.text.trim()
+        val clean = normalizeVerseForNaturalSpeech(verse.text)
         if (clean.isEmpty()) continue
         if (currentText.isNotEmpty()) currentText.append(' ')
         val start = currentText.length
@@ -82,7 +104,7 @@ internal fun buildSpeechChunks(verses: List<Verse>, targetLength: Int = 460): Li
             clean.endsWith(".\"") || clean.endsWith("!\"") || clean.endsWith("?\"")
         if (currentText.length >= targetLength && endsSentence) {
             flush()
-        } else if (currentText.length >= targetLength + 240) {
+        } else if (currentText.length >= targetLength + 280) {
             flush()
         }
     }
@@ -90,30 +112,33 @@ internal fun buildSpeechChunks(verses: List<Verse>, targetLength: Int = 460): Li
     return chunks
 }
 
-private val preferredFemaleVoiceTokens = listOf(
-    "sfg", "tpc", "tpf", "iob", "iog", "sfb", "female", "f00", "f01", "f02", "f03", "f04"
+private val studioFemaleVoiceTokens = listOf(
+    "sfg", "tpf", "iob", "iog", "tpc", "gba", "rjs", "fis", "afa", "sfb", "female", "f00", "f01", "f02", "f03", "f04"
 )
 
 private val knownMaleVoiceTokens = listOf(
-    "tpd", "iom", "iol", "sfd", "male", "m00", "m01", "m02"
+    "tpd", "iom", "iol", "sfd", "gbd", "rjm", "male", "m00", "m01", "m02"
 )
 
 private fun scoreFemaleEnglishVoice(voice: Voice): Int {
     val name = voice.name.lowercase(Locale.ROOT)
     var score = 0
-    if (voice.locale == Locale.US) score += 120
-    else if (voice.locale.language == "en") score += 40
-    if (!voice.isNetworkConnectionRequired) score += 80
+    if (voice.locale == Locale.US) score += 130
+    else if (voice.locale == Locale.UK) score += 105
+    else if (voice.locale.language == "en") score += 60
     score += when {
-        voice.quality >= Voice.QUALITY_VERY_HIGH -> 100
-        voice.quality >= Voice.QUALITY_HIGH -> 70
+        voice.quality >= Voice.QUALITY_VERY_HIGH -> 140
+        voice.quality >= Voice.QUALITY_HIGH -> 90
         voice.quality >= Voice.QUALITY_NORMAL -> 30
         else -> 0
     }
-    if (preferredFemaleVoiceTokens.any { it in name }) score += 160
-    if (knownMaleVoiceTokens.any { it in name }) score -= 120
-    if ("network" in name) score -= 40
-    if ("local" in name) score += 35
+    if (studioFemaleVoiceTokens.any { it in name }) score += 200
+    // Google's "sfg" and "tpf" are the warmest, most natural female voices in Google Speech Services
+    if ("sfg" in name || "tpf" in name || "iob" in name) score += 55
+    if (knownMaleVoiceTokens.any { it in name }) score -= 180
+    // Prefer local high-quality neural voices slightly over network voices for instant zero-latency start,
+    // while still keeping HD network neural voices available if they are higher quality.
+    if (!voice.isNetworkConnectionRequired) score += 45
     return score
 }
 
@@ -121,19 +146,22 @@ private fun friendlyVoiceName(voice: Voice, index: Int): String {
     val name = voice.name.lowercase(Locale.ROOT)
     val region = when (voice.locale.country.uppercase(Locale.ROOT)) {
         "US" -> "US"
-        "GB" -> "UK"
-        "AU" -> "AU"
+        "GB" -> "British"
+        "AU" -> "Australian"
         else -> voice.locale.language.uppercase(Locale.ROOT)
     }
     val style = when {
-        preferredFemaleVoiceTokens.any { it in name } -> "Warm Female"
+        "sfg" in name || "tpf" in name -> "Warm Studio Female"
+        "iob" in name || "iog" in name || "gba" in name -> "Calm Neural Female"
+        studioFemaleVoiceTokens.any { it in name } -> "Soft Female"
         knownMaleVoiceTokens.any { it in name } -> "Male"
         else -> "English"
     }
-    return "$style $region #${index + 1}"
+    val suffix = if (voice.isNetworkConnectionRequired) " · HD Online" else ""
+    return "$style ($region #${index + 1})$suffix"
 }
 
-private val ttsSpeeds = listOf(0.85f, 0.93f, 1.0f, 1.15f)
+private val ttsSpeeds = listOf(0.82f, 0.90f, 0.98f, 1.08f)
 
 @Composable
 internal fun ChapterAudio(
@@ -144,7 +172,7 @@ internal fun ChapterAudio(
     onSpeakingVerse: (Int?) -> Unit = {}
 ) {
     if (translation != Translation.BSB) {
-        NaturalVoiceAudio(verses, onSpeakingVerse)
+        NaturalVoiceAudio(bookName, chapter, verses, onSpeakingVerse)
         return
     }
     val context = LocalContext.current
@@ -160,7 +188,7 @@ internal fun ChapterAudio(
         Box(Modifier.weight(1f)) {
             key(voice) {
                 val narrator = Narrator.entries.find { it.name == voice }
-                if (narrator == null) NaturalVoiceAudio(verses, onSpeakingVerse)
+                if (narrator == null) NaturalVoiceAudio(bookName, chapter, verses, onSpeakingVerse)
                 else {
                     LaunchedEffect(Unit) { onSpeakingVerse(null) }
                     RecordedChapter(bookName, chapter, narrator)
@@ -170,7 +198,7 @@ internal fun ChapterAudio(
         Box {
             TextButton(onClick = { menu = true }) { Text("Voice") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                val choices = listOf("FEMALE_NEURAL" to "Natural Female Voice · offline") +
+                val choices = listOf("FEMALE_NEURAL" to "Natural Female Voice · smooth") +
                     Narrator.entries.map { it.name to (it.label + " · studio") }
                 choices.forEach { (id, title) ->
                     DropdownMenuItem(
@@ -188,7 +216,12 @@ internal fun ChapterAudio(
 }
 
 @Composable
-private fun NaturalVoiceAudio(verses: List<Verse>, onSpeakingVerse: (Int?) -> Unit) {
+private fun NaturalVoiceAudio(
+    bookName: String,
+    chapter: Int,
+    verses: List<Verse>,
+    onSpeakingVerse: (Int?) -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember(context) { context.getSharedPreferences("reader", 0) }
@@ -238,13 +271,13 @@ private fun NaturalVoiceAudio(verses: List<Verse>, onSpeakingVerse: (Int?) -> Un
         }
     }
 
-    // Tier 2: Smooth sentence-chunked Android TTS fallback with female-first neural voice picker
+    // Tier 2: Smooth paragraph-chunked Android TTS fallback with HD female neural voice picker
     var platformStatus by remember { mutableIntStateOf(0) }
     var platformSpeaking by remember { mutableStateOf(false) }
     var platformEngine by remember { mutableStateOf<TextToSpeech?>(null) }
     var platformVoices by remember { mutableStateOf<List<Voice>>(emptyList()) }
     var selectedPlatformVoiceName by remember { mutableStateOf(prefs.getString("platform_voice_name", null)) }
-    var speechRate by remember { mutableFloatStateOf(prefs.getFloat("tts_speed", 0.93f).takeIf { it in ttsSpeeds } ?: 0.93f) }
+    var speechRate by remember { mutableFloatStateOf(prefs.getFloat("tts_speed", 0.90f).takeIf { it in ttsSpeeds } ?: 0.90f) }
     var voiceMenuOpen by remember { mutableStateOf(false) }
 
     val speechAttributes = remember {
@@ -275,6 +308,10 @@ private fun NaturalVoiceAudio(verses: List<Verse>, onSpeakingVerse: (Int?) -> Un
             .build()
     }
 
+    val chapterIntro = remember(bookName, chapter) {
+        if (bookName.equals("Psalms", ignoreCase = true)) "Psalm $chapter."
+        else "$bookName, chapter $chapter."
+    }
     val chunks = remember(verses) { buildSpeechChunks(verses) }
     val chunksRef by rememberUpdatedState(chunks)
 
@@ -284,8 +321,9 @@ private fun NaturalVoiceAudio(verses: List<Verse>, onSpeakingVerse: (Int?) -> Un
             if (result == TextToSpeech.SUCCESS) {
                 val installed = speech.voices.orEmpty()
                     .filter {
-                        it.locale.language == "en" && !it.isNetworkConnectionRequired &&
-                            TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+                        it.locale.language == "en" &&
+                            TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty() &&
+                            (!it.isNetworkConnectionRequired || it.quality >= Voice.QUALITY_HIGH)
                     }
                     .sortedByDescending(::scoreFemaleEnglishVoice)
                 platformVoices = installed
@@ -378,14 +416,19 @@ private fun NaturalVoiceAudio(verses: List<Verse>, onSpeakingVerse: (Int?) -> Un
                         neuralSpeaking = true
                         neuralJob = scope.launch {
                             try {
+                                val introReq = SpeechSynthesizerRequest(
+                                    SpeechSynthesizerRequest.Input.Text(chapterIntro, activeNeural),
+                                    speechAttributes,
+                                    SpeechSynthesizerRequest.QueueMode.QUEUE_FLUSH
+                                )
+                                neuralClient.synthesize(introReq).collect {}
+                                kotlinx.coroutines.delay(450)
                                 for ((chunkIndex, chunk) in chunks.withIndex()) {
                                     verseCallback(chunk.spans.firstOrNull()?.verseId)
-                                    val mode = if (chunkIndex == 0) SpeechSynthesizerRequest.QueueMode.QUEUE_FLUSH
-                                    else SpeechSynthesizerRequest.QueueMode.QUEUE_ADD
                                     val req = SpeechSynthesizerRequest(
                                         SpeechSynthesizerRequest.Input.Text(chunk.text, activeNeural),
                                         speechAttributes,
-                                        mode
+                                        SpeechSynthesizerRequest.QueueMode.QUEUE_ADD
                                     )
                                     neuralClient.synthesize(req).collect { resp ->
                                         when (resp) {
@@ -398,15 +441,15 @@ private fun NaturalVoiceAudio(verses: List<Verse>, onSpeakingVerse: (Int?) -> Un
                                             else -> Unit
                                         }
                                     }
+                                    if (chunkIndex < chunks.lastIndex) kotlinx.coroutines.delay(280)
                                 }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Throwable) {
-                                // Seamlessly fall back to smooth sentence-chunked platform voice
                                 neuralSpeaking = false
                                 speakWithPlatform(
                                     platformEngine, platformVoices, selectedPlatformVoiceName,
-                                    speechRate, chunks
+                                    speechRate, chapterIntro, chunks
                                 ) { platformSpeaking = it }
                                 return@launch
                             }
@@ -417,7 +460,7 @@ private fun NaturalVoiceAudio(verses: List<Verse>, onSpeakingVerse: (Int?) -> Un
                     } else {
                         speakWithPlatform(
                             platformEngine, platformVoices, selectedPlatformVoiceName,
-                            speechRate, chunks
+                            speechRate, chapterIntro, chunks
                         ) { platformSpeaking = it }
                     }
                 }
@@ -442,7 +485,7 @@ private fun NaturalVoiceAudio(verses: List<Verse>, onSpeakingVerse: (Int?) -> Un
                 }) { Text(String.format(Locale.ROOT, "%.2g×", speechRate)) }
             }
 
-            if (platformVoices.size > 1 || neuralVoices.size > 1) {
+            if (platformVoices.isNotEmpty() || neuralVoices.size > 1) {
                 Box {
                     TextButton(onClick = { voiceMenuOpen = true }) { Text("Tone") }
                     DropdownMenu(expanded = voiceMenuOpen, onDismissRequest = { voiceMenuOpen = false }) {
@@ -474,6 +517,15 @@ private fun NaturalVoiceAudio(verses: List<Verse>, onSpeakingVerse: (Int?) -> Un
                                     }
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text("Install More HD Voices…") },
+                                onClick = {
+                                    voiceMenuOpen = false
+                                    try {
+                                        context.startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA))
+                                    } catch (_: Exception) {}
+                                }
+                            )
                         }
                     }
                 }
@@ -511,6 +563,7 @@ private fun speakWithPlatform(
     voices: List<Voice>,
     selectedVoiceName: String?,
     rate: Float,
+    chapterIntro: String,
     chunks: List<SpeechChunk>,
     setSpeaking: (Boolean) -> Unit
 ) {
@@ -518,14 +571,15 @@ private fun speakWithPlatform(
     val chosen = voices.firstOrNull { it.name == selectedVoiceName } ?: voices.first()
     speech.setVoice(chosen)
     speech.setSpeechRate(rate)
-    speech.setPitch(1.02f)
+    // Pure native 1.0f pitch prevents digital pitch-shift shimmer on neural voices
+    speech.setPitch(1.0f)
     setSpeaking(true)
+    speech.speak(chapterIntro, TextToSpeech.QUEUE_FLUSH, null, "intro")
+    speech.playSilentUtterance(520L, TextToSpeech.QUEUE_ADD, "intro_pause")
     chunks.forEachIndexed { index, chunk ->
-        speech.speak(
-            chunk.text,
-            if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,
-            null,
-            index.toString()
-        )
+        speech.speak(chunk.text, TextToSpeech.QUEUE_ADD, null, index.toString())
+        if (index < chunks.lastIndex) {
+            speech.playSilentUtterance(340L, TextToSpeech.QUEUE_ADD, "pause_$index")
+        }
     }
 }
