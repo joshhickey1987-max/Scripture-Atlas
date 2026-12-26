@@ -816,6 +816,17 @@ private fun Reader(
     }
 
     var speakingVerseId by remember(address.book, address.chapter, translation) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(speakingVerseId, useParagraphs, loadedVerses) {
+        val activeId = speakingVerseId ?: return@LaunchedEffect
+        val vIdx = loadedVerses.indexOfFirst { it.id == activeId }
+        if (vIdx >= 0) {
+            val targetIndex = if (useParagraphs) vIdx / 5 else vIdx
+            val visibleIndices = state.layoutInfo.visibleItemsInfo.map { it.index }
+            if (visibleIndices.isNotEmpty() && targetIndex !in visibleIndices) {
+                state.animateScrollToItem(targetIndex)
+            }
+        }
+    }
     var chapterPickerOpen by rememberSaveable { mutableStateOf(false) }
     var bookOverviewOpen by rememberSaveable { mutableStateOf(false) }
     val currentBook = bible.books[address.book - 1]
@@ -1579,13 +1590,21 @@ private fun RecentHistoryScreen(
     library: StudyLibrary,
     open: (Address) -> Unit
 ) {
-    val recent by produceState<List<Address>?>(null, library) {
-        value = withContext(Dispatchers.IO) { library.recentHistory(25) }
+    val scope = rememberCoroutineScope()
+    var recent by remember { mutableStateOf<List<Address>?>(null) }
+    var confirmClear by remember { mutableStateOf(false) }
+    LaunchedEffect(library) {
+        recent = withContext(Dispatchers.IO) { library.recentHistory(25) }
     }
     val list = recent
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item {
-            Heading("Recent Reading History")
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Heading("Recent History")
+                if (!list.isNullOrEmpty()) {
+                    TextButton(onClick = { confirmClear = true }) { Text("Clear") }
+                }
+            }
             Text(
                 "Your last 25 opened chapters, saved privately on this device.",
                 style = MaterialTheme.typography.bodySmall,
@@ -1603,6 +1622,23 @@ private fun RecentHistoryScreen(
                 Entry(bible.label(addr), era) { open(addr) }
             }
         }
+    }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear Reading History?") },
+            text = { Text("This clears your recent history list. Bookmarks, highlights, and notes are not affected.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    scope.launch {
+                        withContext(Dispatchers.IO) { library.clearHistory() }
+                        recent = emptyList()
+                    }
+                }) { Text("Clear") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } }
+        )
     }
 }
 

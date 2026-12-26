@@ -152,6 +152,18 @@ private val lineageGroups = listOf(
         )
     ),
     LineageGroup(
+        "Moses, Leaders & Prophets",
+        "Exodus–2 Kings · Covenant leaders & prophetic succession",
+        listOf(
+            "Moses" to "Led Israel from Egypt & received the Law at Sinai",
+            "Aaron" to "Brother of Moses · First High Priest",
+            "Joshua" to "Successor of Moses · Led Israel across the Jordan",
+            "Samuel" to "Prophet & Judge · Anointed Saul and David",
+            "Elijah" to "Prophet on Mount Carmel (1 Kings 18)",
+            "Elisha" to "Successor of Elijah (2 Kings 2:15)"
+        )
+    ),
+    LineageGroup(
         "Paul’s Ministry Network",
         "Acts 13–28 & Epistles · Documented coworkers",
         listOf(
@@ -182,8 +194,13 @@ internal fun PeopleExplorer(name: String, bible: Scripture, navigate: (String) -
                     FilterChip(peopleMode == "Trees", { peopleMode = "Trees" }, label = { Text("Family Trees") }, modifier = Modifier.weight(1f))
                 }
                 if (peopleMode == "Directory") {
-                    OutlinedTextField(query, { query = it }, label = { Text("Find a Person") },
-                        singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        query, { query = it },
+                        label = { Text("Find a Person") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("Clear") } }
+                    )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("All People", "Old Testament", "New Testament").forEach { label ->
                             FilterChip(testament == label, { testament = label }, label = { Text(label) })
@@ -233,7 +250,7 @@ internal fun PeopleExplorer(name: String, bible: Scripture, navigate: (String) -
             }
         } else {
             item {
-                TextButton(onClick = { navigate("People") }) { Text("‹ All people") }
+                TextButton(onClick = { navigate("People") }) { Text("‹ All People") }
                 CenteredHeading(profile.name)
                 Text(profile.detail)
                 for (passage in profile.passages) bible.resolve(passage)?.let { address ->

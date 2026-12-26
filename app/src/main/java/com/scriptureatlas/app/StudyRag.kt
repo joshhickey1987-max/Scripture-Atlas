@@ -185,6 +185,8 @@ internal fun gatherStudyContext(
     // 1. Match biblical books by full name or abbreviation in question
     val matchedBookEntries = bible.books.filter { book ->
         Regex("\\b${Regex.escape(book.name)}\\b", RegexOption.IGNORE_CASE).containsMatchIn(question) ||
+            (book.abbreviation.length >= 2 &&
+                Regex("\\b${Regex.escape(book.abbreviation)}\\b", RegexOption.IGNORE_CASE).containsMatchIn(question)) ||
             rawKeywords.any { kw -> kw.length >= 4 && book.name.lowercase(Locale.ROOT).startsWith(kw) }
     }.mapNotNull { bookChronology(it.id) }.take(4).toMutableList()
 

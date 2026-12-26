@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -17,9 +18,11 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 private val wordPattern = Regex("[\\p{L}\\p{N}]+(?:['’][\\p{L}]+)?")
@@ -58,6 +61,8 @@ internal fun ComparisonStudio(
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("comparison", 0) }
     val clipboard = LocalClipboardManager.current
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     var order by remember {
         mutableStateOf(prefs.getString("order", "").orEmpty().split(",")
             .mapNotNull { name -> Translation.entries.find { it.name == name } }.distinct()
@@ -101,10 +106,13 @@ internal fun ComparisonStudio(
 
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Scaffold(topBar = {
-                TopAppBar(title = { Text("Compare Translations", fontFamily = FontFamily.Serif) },
-                    navigationIcon = { TextButton(onClick = dismiss) { Text("‹ Back") } })
-            }) { padding ->
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbar) },
+                topBar = {
+                    TopAppBar(title = { Text("Compare Translations", fontFamily = FontFamily.Serif) },
+                        navigationIcon = { TextButton(onClick = dismiss) { Text("‹ Back") } })
+                }
+            ) { padding ->
                 BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
                     val wide = maxWidth >= 840.dp
                     val loadedReadings = readings
@@ -117,10 +125,22 @@ internal fun ComparisonStudio(
                                 }
                             }
                             if (mode == "Range") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(start, { start = it.take(3) }, label = { Text("First Verse") },
-                                    modifier = Modifier.weight(1f), singleLine = true)
-                                OutlinedTextField(end, { end = it.take(3) }, label = { Text("Last Verse") },
-                                    modifier = Modifier.weight(1f), singleLine = true)
+                                OutlinedTextField(
+                                    start,
+                                    { start = it.filter(Char::isDigit).take(3) },
+                                    label = { Text("First Verse") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true
+                                )
+                                OutlinedTextField(
+                                    end,
+                                    { end = it.filter(Char::isDigit).take(3) },
+                                    label = { Text("Last Verse") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true
+                                )
                             }
                             Row(Modifier.horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -165,7 +185,12 @@ internal fun ComparisonStudio(
                                     val copy = reading?.let { bible.label(it.address) + " (" + edition.name + ")\n" + it.text }
                                     ComparisonCard(edition, reading, target, bible, if (highlight && edition != baselineEdition) base else null,
                                         modifier, { reading?.let { open(it.address, edition) } },
-                                        { copy?.let { clipboard.setText(AnnotatedString(it)) } },
+                                        {
+                                            copy?.let {
+                                                clipboard.setText(AnnotatedString(it))
+                                                scope.launch { snackbar.showSnackbar("Copied ${edition.name} reading.") }
+                                            }
+                                        },
                                         { copy?.let {
                                             context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                                                 type = "text/plain"

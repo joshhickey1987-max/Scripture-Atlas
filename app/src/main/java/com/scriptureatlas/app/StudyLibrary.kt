@@ -219,12 +219,12 @@ class StudyLibrary internal constructor(context: Context, databaseName: String) 
         }
         writableDatabase.insertWithOnConflict("recent_history", null, values, SQLiteDatabase.CONFLICT_REPLACE)
         writableDatabase.execSQL(
-            "DELETE FROM recent_history WHERE visited_at NOT IN (SELECT visited_at FROM recent_history ORDER BY visited_at DESC LIMIT 25)"
+            "DELETE FROM recent_history WHERE rowid NOT IN (SELECT rowid FROM recent_history ORDER BY visited_at DESC, rowid DESC LIMIT 25)"
         )
     }
 
     fun recentHistory(limit: Int = 20): List<Address> = readableDatabase.rawQuery(
-        "SELECT book,chapter,verse FROM recent_history ORDER BY visited_at DESC LIMIT ?",
+        "SELECT book,chapter,verse FROM recent_history ORDER BY visited_at DESC, rowid DESC LIMIT ?",
         arrayOf(limit.toString())
     ).use { cursor ->
         buildList {
@@ -232,5 +232,9 @@ class StudyLibrary internal constructor(context: Context, databaseName: String) 
                 add(Address(cursor.getInt(0), cursor.getInt(1), cursor.getInt(2)))
             }
         }
+    }
+
+    fun clearHistory() {
+        writableDatabase.delete("recent_history", null, null)
     }
 }

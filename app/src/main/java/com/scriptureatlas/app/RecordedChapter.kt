@@ -293,7 +293,7 @@ internal fun RecordedChapter(bookName: String, chapter: Int, narrator: Narrator)
         }
         if (state == Playback.FAILED) {
             Text(
-                "Recording unavailable. Check your connection or choose Device Voice.",
+                "Recording unavailable. Check your connection or switch to Natural Female Voice.",
                 modifier = Modifier.padding(horizontal = 16.dp),
                 style = MaterialTheme.typography.bodySmall
             )

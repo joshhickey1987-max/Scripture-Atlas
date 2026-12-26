@@ -219,5 +219,39 @@ Baseline git checkpoint: `7d43508`.
   - Unsigned Release APK SHA-256: `ac81ef6a10a03f3776d3636cc68cb2ae6b53ee9110412836a460a6a1dc8deb7b`
 - Physical device installation and `AtlasSmoke` instrumentation run remain pending install of the published APK.
 
+## December 26, 2026 — Final v1.0.0 Public Release Audit & Prep
+
+Baseline git checkpoint: `5f12e3b`. Version bumped to **`1.0.0` (`versionCode = 3`)**.
+
+- **Bugs Fixed**:
+  - **TTS Thread Safety (`ChapterAudio.kt`)**: Dispatched all `TextToSpeech.UtteranceProgressListener` callbacks (`onStart`, `onRangeStart`, `onDone`, `onError`, `onStop`) via `Handler(Looper.getMainLooper())` so Compose state updates never race from binder background threads.
+  - **History SQL Pruning Tie-Breaker (`StudyLibrary.kt`)**: Fixed `recent_history` pruning to use `rowid` tie-breaking (`ORDER BY visited_at DESC, rowid DESC LIMIT 25`) and added `clearHistory()`.
+  - **Legacy Atlas Layer Migration & Tour Cleanup (`BiblicalAtlas.kt`)**: Migrated saved `"PARCHMENT"` layer preferences cleanly to `AtlasLayer.OFFLINE` and stopped active journey tour playback when jumping to a verse from Full-Screen mode.
+  - **Comparison Studio UX (`ComparisonStudio.kt`)**: Added numeric keyboard (`KeyboardType.Number`) on Range inputs and added visible snackbar confirmation when tapping `Copy`.
+  - **Abbreviated Book Queries (`StudyRag.kt`)**: Matched book abbreviations (`Gen`, `Ps`, `1 Cor`, `Rom`, `Rev`) in addition to full book names so abbreviated AI queries leverage full chronology & cross-reference bridging.
+  - **Launcher Icon Lint (`res/mipmap-anydpi/atlas_launcher.xml`)**: Added `<monochrome>` adaptive icon tag, eliminating the `MonochromeLauncherIcon` lint warning.
+  - **Copy & Consistency (`RecordedChapter.kt`, `PeopleExplorer.kt`, `AboutAtlas.kt`)**: Updated audio fallback text to `"Natural Female Voice"`, added `Clear` button & Title Case in People Explorer, and added `Scripture Atlas · v1.0.0` header in About.
+- **Final Release Polish Added**:
+  - **Auto-Scroll During Narration (`MainActivity.kt`)**: Reader smoothly scrolls to keep the currently spoken verse in view during Natural Female Voice playback.
+  - **Full-Screen Journey Tour Controls (`BiblicalAtlas.kt`)**: Floating `Play/Pause`, `‹`, `›`, and passage button right inside edge-to-edge Full-Screen Atlas mode.
+  - **One-Tap Today’s Scripture Share Card (`AtlasDesign.kt`)**: Added `Share Card` directly on Home’s daily verse card.
+  - **Clear History Control (`MainActivity.kt`)**: Added `Clear` with confirmation dialog on `RecentHistoryScreen`.
+  - **4th Family Tree (`PeopleExplorer.kt`)**: Added *"Moses, Leaders & Prophets"* lineage tree.
+- **Public Release Metadata & CI (`app/build.gradle.kts`, `PRIVACY_POLICY.md`, `STORE_LISTING.md`, `RELEASE_READINESS.md`, `README.md`, `.github/workflows/build-apk.yml`)**:
+  - Updated all release docs, Privacy Policy, Store Listing, and GitHub Actions workflow to verify datasets, run tests + release lint, and publish clean **`v1.0.0`** GitHub Release APKs (`ScriptureAtlas-1.0.0.apk` + `ScriptureAtlas-1.0.0-release-unsigned.apk`).
+
+### Verification commands executed (host VM)
+
+- `python3 tools/verify_content.py` — 4/4 tests passed.
+- `python3 tools/verify_upgrade.py` — 2/2 tests passed.
+- `bash ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:bundleRelease :app:lintRelease --console=plain` — BUILD SUCCESSFUL.
+  - JVM unit tests: 28/28 passed (`RecordedChapterTest` 3, `ReferenceTest` 5, `TranslationTest` 3, `UpgradeTest` 17).
+  - Release lint: 0 errors.
+  - Debug APK SHA-256: `f853f599279e284a7db177bb274d93370527ffc4871653fd97b5dda95b659e3f`
+  - Unsigned Release APK SHA-256: `0db7f9f8881eff7685b906e538f7d68343c285ad2fd05654c21f77420cc2a563`
+  - Unsigned Release AAB SHA-256: `8ecbbf522f7126343a3c68c159a0f0145217a1e7baf744ce0a4ce4d482ca3768`
+- Final physical device installation and `AtlasSmoke` run remain pending install of the published `v1.0.0` APK.
+
+
 
 

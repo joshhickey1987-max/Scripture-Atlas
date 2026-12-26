@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 
 internal val atlasInk = Color(0xFF111E2B)
 internal val atlasGold = Color(0xFFF1C989)
@@ -341,6 +342,8 @@ internal fun Home(
         }
         daily?.let { verse ->
             item {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val cardScope = androidx.compose.runtime.rememberCoroutineScope()
                 Surface(
                     onClick = { openDaily(verse.address) },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
@@ -363,11 +366,30 @@ internal fun Home(
                             lineHeight = 27.sp,
                             textAlign = TextAlign.Center
                         )
-                        Text(
-                            bible.label(verse.address) + "  ·  BSB",
-                            color = atlasGold,
-                            style = MaterialTheme.typography.labelLarge
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                bible.label(verse.address) + "  ·  BSB",
+                                color = atlasGold,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            TextButton(
+                                onClick = {
+                                    cardScope.launch {
+                                        VerseCardRenderer.shareParchmentCard(
+                                            context,
+                                            bible.label(verse.address),
+                                            Translation.BSB,
+                                            verse.text
+                                        )
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                colors = ButtonDefaults.textButtonColors(contentColor = atlasIvory.copy(alpha = 0.86f))
+                            ) { Text("Share Card", style = MaterialTheme.typography.labelMedium) }
+                        }
                     }
                 }
             }

@@ -1,4 +1,4 @@
-name: Build Debug APK
+name: Build & Publish Scripture Atlas v1.0.0
 
 on:
   push:
@@ -24,27 +24,37 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run unit tests and build debug APK
+      - name: Verify offline Scripture & Atlas datasets
+        run: |
+          python3 tools/verify_content.py
+          python3 tools/verify_upgrade.py
+
+      - name: Run unit tests, build APKs, and run release lint
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:lintRelease --console=plain
 
-      - name: Rename debug APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk ScriptureAtlas-1.0.0-rc2-debug.apk
+      - name: Prepare release APK artifacts
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk ScriptureAtlas-1.0.0.apk
+          cp app/build/outputs/apk/release/app-release-unsigned.apk ScriptureAtlas-1.0.0-release-unsigned.apk
 
-      - name: Upload APK artifact
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ScriptureAtlas-debug-apk
-          path: ScriptureAtlas-1.0.0-rc2-debug.apk
+          name: ScriptureAtlas-1.0.0-apks
+          path: |
+            ScriptureAtlas-1.0.0.apk
+            ScriptureAtlas-1.0.0-release-unsigned.apk
 
-      - name: Publish prerelease APK
+      - name: Publish GitHub Release v1.0.0
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete v1.0.0-rc2 --yes || true
-          git push origin :refs/tags/v1.0.0-rc2 || true
-          gh release create v1.0.0-rc2 ScriptureAtlas-1.0.0-rc2-debug.apk \
-            --prerelease \
-            --title "Scripture Atlas 1.0.0-rc2 (Debug APK)" \
-            --notes "Automated debug APK build from commit ${{ github.sha }}."
+          gh release delete v1.0.0 --yes || true
+          git push origin :refs/tags/v1.0.0 || true
+          gh release create v1.0.0 \
+            ScriptureAtlas-1.0.0.apk \
+            ScriptureAtlas-1.0.0-release-unsigned.apk \
+            --title "Scripture Atlas v1.0.0" \
+            --notes "Scripture Atlas v1.0.0 (commit ${{ github.sha }}). Install ScriptureAtlas-1.0.0.apk directly on Android 8.0+ devices; ScriptureAtlas-1.0.0-release-unsigned.apk is the R8-shrunk unsigned release package for store signing."

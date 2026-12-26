@@ -165,7 +165,10 @@ internal fun BiblicalAtlas(
     }
     var layer by rememberSaveable {
         mutableStateOf(
-            AtlasLayer.entries.find { it.name == prefs.getString("layer", null) } ?: AtlasLayer.SATELLITE
+            when (val savedLayer = prefs.getString("layer", null)) {
+                "PARCHMENT" -> AtlasLayer.OFFLINE
+                else -> AtlasLayer.entries.find { it.name == savedLayer } ?: AtlasLayer.SATELLITE
+            }
         )
     }
     var fullScreen by rememberSaveable { mutableStateOf(false) }
@@ -606,7 +609,66 @@ internal fun BiblicalAtlas(
             }
 
             // Floating bottom info card for selected place or active journey in full screen
-            selected?.let { place ->
+            if (journey && stops.isNotEmpty()) {
+                val activeStop = stops[stop.coerceIn(stops.indices)]
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding()
+                        .padding(start = 12.dp, bottom = 12.dp, end = 78.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = atlasInk.copy(alpha = 0.92f),
+                    contentColor = atlasIvory,
+                    border = BorderStroke(1.dp, atlasGold.copy(alpha = 0.55f))
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "${route?.title.orEmpty()} · Stop ${stop + 1}/${stops.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = atlasGold
+                        )
+                        Text(activeStop.name, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.titleMedium, color = atlasIvory)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(
+                                onClick = {
+                                    if (!touring && stop >= stops.lastIndex) stop = 0
+                                    touring = !touring
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = atlasGold, contentColor = atlasInk)
+                            ) { Text(if (touring) "Pause" else "Play Tour", style = MaterialTheme.typography.labelMedium) }
+                            OutlinedButton(
+                                enabled = stop > 0,
+                                onClick = {
+                                    touring = false
+                                    stop--
+                                    places.firstOrNull { it.name == stops[stop.coerceIn(stops.indices)].name }?.let { select(it, 32f) }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                border = BorderStroke(1.dp, atlasGold.copy(alpha = 0.5f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = atlasIvory)
+                            ) { Text("‹") }
+                            OutlinedButton(
+                                enabled = stop < stops.lastIndex,
+                                onClick = {
+                                    touring = false
+                                    stop++
+                                    places.firstOrNull { it.name == stops[stop.coerceIn(stops.indices)].name }?.let { select(it, 32f) }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                border = BorderStroke(1.dp, atlasGold.copy(alpha = 0.5f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = atlasIvory)
+                            ) { Text("›") }
+                            bible.resolve(activeStop.passage)?.let { ref ->
+                                OutlinedButton(
+                                    onClick = { touring = false; fullScreen = false; open(ref) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    border = BorderStroke(1.dp, atlasGold.copy(alpha = 0.5f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = atlasGold)
+                                ) { Text(activeStop.passage, style = MaterialTheme.typography.labelMedium) }
+                            }
+                        }
+                    }
+                }
+            } else selected?.let { place ->
                 Surface(
                     modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding()
                         .padding(start = 12.dp, bottom = 12.dp, end = 78.dp),
@@ -628,7 +690,7 @@ internal fun BiblicalAtlas(
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             place.refs.firstOrNull { bible.verse(it) != null }?.let { ref ->
                                 Button(
-                                    onClick = { fullScreen = false; open(ref) },
+                                    onClick = { touring = false; fullScreen = false; open(ref) },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = atlasGold, contentColor = atlasInk)
                                 ) { Text("Read ${bible.label(ref)}", style = MaterialTheme.typography.labelMedium) }

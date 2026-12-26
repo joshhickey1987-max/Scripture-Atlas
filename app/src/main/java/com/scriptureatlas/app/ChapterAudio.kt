@@ -8,6 +8,8 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
@@ -332,38 +334,49 @@ private fun NaturalVoiceAudio(
                 platformStatus = -1
             }
         }
+        val mainHandler = Handler(Looper.getMainLooper())
         speech.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
-                platformSpeaking = true
-                val idx = utteranceId?.toIntOrNull()
-                val firstVerse = idx?.let { chunksRef.getOrNull(it)?.spans?.firstOrNull()?.verseId }
-                if (firstVerse != null) verseCallback(firstVerse)
+                mainHandler.post {
+                    platformSpeaking = true
+                    val idx = utteranceId?.toIntOrNull()
+                    val firstVerse = idx?.let { chunksRef.getOrNull(it)?.spans?.firstOrNull()?.verseId }
+                    if (firstVerse != null) verseCallback(firstVerse)
+                }
             }
 
             override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
-                val idx = utteranceId?.toIntOrNull() ?: return
-                val verseId = chunksRef.getOrNull(idx)?.verseIdAt(start)
-                if (verseId != null) verseCallback(verseId)
+                mainHandler.post {
+                    val idx = utteranceId?.toIntOrNull() ?: return@post
+                    val verseId = chunksRef.getOrNull(idx)?.verseIdAt(start)
+                    if (verseId != null) verseCallback(verseId)
+                }
             }
 
             override fun onDone(utteranceId: String?) {
-                val idx = utteranceId?.toIntOrNull()
-                if (idx != null && idx >= chunksRef.lastIndex) {
-                    platformSpeaking = false
-                    verseCallback(null)
-                    audioManager?.abandonAudioFocusRequest(focusRequest)
+                mainHandler.post {
+                    val idx = utteranceId?.toIntOrNull()
+                    if (idx != null && idx >= chunksRef.lastIndex) {
+                        platformSpeaking = false
+                        verseCallback(null)
+                        audioManager?.abandonAudioFocusRequest(focusRequest)
+                    }
                 }
             }
 
             @Deprecated("Deprecated in Android API")
             override fun onError(utteranceId: String?) {
-                platformSpeaking = false
-                verseCallback(null)
+                mainHandler.post {
+                    platformSpeaking = false
+                    verseCallback(null)
+                }
             }
 
             override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                platformSpeaking = false
-                verseCallback(null)
+                mainHandler.post {
+                    platformSpeaking = false
+                    verseCallback(null)
+                }
             }
         })
         platformEngine = speech

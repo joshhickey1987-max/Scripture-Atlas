@@ -23,7 +23,8 @@ internal fun AboutAtlas(dismiss: () -> Unit) {
             LazyColumn(Modifier.fillMaxSize().padding(insets),
                 contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
-                    CenteredHeading("Privacy Policy")
+                    CenteredHeading("Scripture Atlas · v1.0.0")
+                    Text("Privacy Policy", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                     Text("Scripture Atlas stores notes, bookmarks, highlights, reading progress, collections, saved places and preferences on your device. The app has no account, advertising, or analytics SDK.")
                     Text("When you play recorded narration, Bible Hub and Open Bible receive requests for the selected chapter and narrator, along with standard network information such as your IP address. Device Voice uses Android’s installed offline speech engine.")
                     Text("When you choose Satellite or Streets map views, Scripture Atlas downloads high-resolution map tiles from Esri ArcGIS (server.arcgisonline.com / services.arcgisonline.com) or CARTO / OpenStreetMap (basemaps.cartocdn.com) and caches them locally. Switch to Offline view for fully offline maps.")
