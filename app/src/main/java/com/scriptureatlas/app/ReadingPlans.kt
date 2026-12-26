@@ -14,27 +14,63 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
-private enum class Plan(val title: String, val books: IntRange, val year: Boolean = false) {
+private enum class Plan(val title: String, val books: IntRange, val year: Boolean = false, val chronological: Boolean = false) {
+    CHRONOLOGICAL("Chronological", 1..66, chronological = true),
     CANON("Genesis to Revelation", 1..66),
+    YEAR("Bible in One Year", 1..66, year = true),
     TESTAMENT("New Testament", 40..66),
-    GOSPELS("Four Gospels", 40..43),
-    YEAR("Bible in One Year", 1..66, true)
+    GOSPELS("Four Gospels", 40..43)
+}
+
+internal fun chronologicalBookOrder(): List<Pair<Int, IntRange?>> = listOf(
+    1 to 1..11, 18 to null, 1 to 12..50, // Creation, Job, Patriarchs
+    2 to null, 3 to null, 4 to null, 5 to null, 6 to null, // Exodus–Joshua
+    7 to null, 8 to null, 9 to null, // Judges, Ruth, 1 Samuel
+    10 to 1..12, 19 to 1..72, 10 to 13..24, 13 to null, // David + Psalms Books I–II + 1 Chronicles
+    11 to 1..11, 20 to null, 21 to null, 22 to null, // Solomon + Wisdom
+    11 to 12..22, 14 to 1..20, 31 to null, 29 to null, // Early Divided Kingdom
+    12 to 1..14, 32 to null, 30 to null, 28 to null, // Jonah, Amos, Hosea
+    12 to 15..20, 14 to 21..32, 23 to null, 33 to null, // Isaiah, Micah, Hezekiah
+    34 to null, 36 to null, 35 to null, 12 to 21..25, 14 to 33..36, 24 to null, // Nahum, Zephaniah, Habakkuk, Josiah, Fall of Jerusalem, Jeremiah
+    25 to null, 26 to null, 27 to null, // Lamentations, Ezekiel, Daniel
+    15 to 1..6, 37 to null, 38 to null, 17 to null, 15 to 7..10, 16 to null, 39 to null, 19 to 73..150, // Return, Haggai, Zechariah, Esther, Nehemiah, Malachi, Later Psalms
+    40 to null, 41 to null, 42 to null, 43 to null, // Four Gospels
+    44 to 1..14, 59 to null, 48 to null, // Early Acts, James, Galatians
+    44 to 15..18, 52 to null, 53 to null, // Macedonia/Corinth + 1–2 Thessalonians
+    44 to 19..20, 46 to null, 47 to null, 45 to null, // Ephesus/Macedonia + 1–2 Corinthians, Romans
+    44 to 21..28, 49 to null, 50 to null, 51 to null, 57 to null, // Voyage to Rome + Prison Letters
+    54 to null, 56 to null, 55 to null, 60 to null, 61 to null, 58 to null, 65 to null, // Pastoral & General Epistles
+    62 to null, 63 to null, 64 to null, 66 to null // John's Letters & Revelation
+)
+
+internal fun chronologicalChapters(books: List<Book>): List<Address> {
+    val byId = books.associateBy { it.id }
+    val seen = linkedSetOf<Address>()
+    for ((bookId, range) in chronologicalBookOrder()) {
+        val book = byId[bookId] ?: continue
+        val chapters = range ?: (1..book.chapters)
+        for (ch in chapters) {
+            if (ch in 1..book.chapters) seen.add(Address(bookId, ch))
+        }
+    }
+    return seen.toList()
 }
 
 @Composable
 internal fun ReadingPlans(bible: Scripture, open: (Address) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("reading_plans", 0) }
-    var plan by rememberSaveable { mutableStateOf(Plan.CANON) }
+    var plan by rememberSaveable { mutableStateOf(Plan.CHRONOLOGICAL) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = rememberCoroutineScope()
     val chapters = remember(plan, bible) {
-        bible.books.filter { it.id in plan.books }.flatMap { book ->
+        if (plan.chronological) chronologicalChapters(bible.books)
+        else bible.books.filter { it.id in plan.books }.flatMap { book ->
             (1..book.chapters).map { chapter -> Address(book.id, chapter) }
         }
     }
     val readings = remember(plan, chapters) {
-        if (plan.year) List(365) { day ->
+        if (plan.year || plan.chronological) List(365) { day ->
             chapters.subList(day * chapters.size / 365, (day + 1) * chapters.size / 365)
         } else chapters.map(::listOf)
     }
@@ -47,6 +83,14 @@ internal fun ReadingPlans(bible: Scripture, open: (Address) -> Unit) {
             Heading("Reading Plans")
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Plan.entries.forEach { FilterChip(plan == it, { plan = it }, label = { Text(it.title) }) }
+            }
+            if (plan.chronological) {
+                Text(
+                    "Walk through all 66 books in historical order over 365 days—reading Psalms with David, Prophets with Kings, and Paul’s letters alongside Acts.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(completed.size.toString() + " of " + readings.size + " readings complete")
@@ -68,7 +112,7 @@ internal fun ReadingPlans(bible: Scripture, open: (Address) -> Unit) {
                     prefs.edit().putStringSet(plan.name, completed).apply()
                 })
                 Column(Modifier.weight(1f)) {
-                    if (plan.year) Text("Day " + (index + 1), style = MaterialTheme.typography.labelMedium)
+                    if (plan.year || plan.chronological) Text("Day " + (index + 1), style = MaterialTheme.typography.labelMedium)
                     reading.forEach { chapter ->
                         TextButton(onClick = { open(chapter) }) { Text(bible.label(chapter)) }
                     }

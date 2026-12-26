@@ -157,3 +157,37 @@ Baseline git checkpoint: `fcfd31d`.
   - Unsigned Release APK SHA-256: `abc865382c362d74010ec3abbc6bafe13eb07ca71e9d298f52d118a113fc6d79`
 - Physical device installation and `AtlasSmoke` instrumentation run on Pixel 10 Pro XL / Samsung device remain pending pull and local install.
 
+## December 26, 2026 Robust Bible Study Companion & Natural Female Voice bundle
+
+Baseline git checkpoint: `daceef0`.
+
+- **Natural Female Voice & Smooth Sentence-Chunked Narration (`ChapterAudio.kt`, `app/build.gradle.kts`)**: Added Google ML Kit GenAI Text-to-Speech (`com.google.mlkit:genai-text-to-speech:1.0.0-alpha2`) preferring on-device US English female neural voices, backed by sentence/paragraph-chunked Android TTS (`buildSpeechChunks`) scoring installed high-quality female voices with relaxed `0.93×` default pacing (`0.85×–1.15×`), voice Tone picker, and live spoken-verse highlighting. Exposed `"Natural Female Voice · offline"` alongside BSB recorded narrators.
+- **Reader Enhancements (`MainActivity.kt`, `StudyCompanions.kt`, `VerseCardRenderer.kt`, `AndroidManifest.xml`, `res/xml/file_paths.xml`)**:
+  - **Parallel Translation Mode** (`ParallelPicker`) rendering a second offline translation beneath each verse while scrolling.
+  - **Paragraph vs. Verse-by-Verse Layout** toggle in Reading Settings with superscript verse links and preserved highlight shading.
+  - **5-Color Highlights** (`HighlightColor`: Gold, Forest, Terracotta, Slate, Olive) with light/dark tints across Reader, `VerseSheet`, and Library.
+  - **Multi-Verse Selection** (`− / +` range controls in `VerseSheet`) supporting batch highlighting, range comparison, copy, share text, batch collection assignment, and **Parchment Verse Card PNG sharing** via `FileProvider`.
+  - **Book Introductions & Outlines** (`BookIntroductionDialog`) for all 66 books accessible from the Reader chapter header and Books view.
+  - **Cross-Reference Study Trail** breadcrumbs in the Reader with one-tap **Save Trail** to a Research Collection, plus **Recent Reading History** (last 25 chapters) in Library.
+- **Study Notebook & AI Save/Copy (`StudyNotebook.kt`, `StudyLibrary.kt`, `PersonalBackup.kt`, `OnDeviceGuide.kt`, `StudyRag.kt`)**:
+  - Upgraded personal SQLite schema to v3 (`v1→v3` and `v2→v3` migrations) with `highlight_color`, `study_note`, and `recent_history`.
+  - Created freeform **Study Notebook** with automatic clickable Scripture reference detection (`extractNoteReferences`) and upgraded JSON Backup/Restore to v2 (backwards-compatible with v1).
+  - Added **Copy** and **Save to Notebook** actions on AI Study Guide turns and verse summaries, and indexed the Glossary and Prophecy Echoes into `StudyRag`.
+- **Deep Bible Study Companions (`ReadingPlans.kt`, `StudyCompanions.kt`, `Explore.kt`, `PeopleExplorer.kt`, `BiblicalAtlas.kt`)**:
+  - Added **Chronological 66-Book Reading Plan** (all 1,189 chapters in historical order over 365 days, default plan).
+  - Upgraded **Gospel Harmony** to load **Full Parallel Passages** across Matthew, Mark, Luke, and John (with toggle back to Opening Verses).
+  - Added **The Big Story** (10-stage Bible arc), **Prophecy & NT Echoes** (14 OT→NT pairs), and **Offline Biblical Glossary** (35 terms) to Explore and Universal Search.
+  - Added **Visual Family Trees & Ministry Networks** (Patriarchs, House of David, Paul’s Ministry Network) in People Explorer, and **7-Era Filter chips** on the Aerial/Hybrid/Parchment Biblical Atlas.
+
+### Verification commands executed (host VM)
+
+- `python3 tools/verify_content.py` — 4/4 tests passed.
+- `python3 tools/verify_upgrade.py` — 2/2 tests passed.
+- `bash ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lintRelease --console=plain` — BUILD SUCCESSFUL.
+  - JVM unit tests: 27/27 passed (`RecordedChapterTest` 3, `ReferenceTest` 5, `TranslationTest` 3, `UpgradeTest` 16).
+  - Release lint: 0 errors.
+  - Debug APK SHA-256: `04c055308a202119da18c368ccaaa46481f37c9905e77720d4eb3dc409226dc5`
+  - Unsigned Release APK SHA-256: `02228b188c1e964149d0cf044e814e356c3bb89fe80f271c42b6b2e7b6f06518`
+- Physical device installation and `AtlasSmoke` instrumentation run remain pending install of the published APK.
+
+

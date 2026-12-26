@@ -272,11 +272,14 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
 
     val matching = remember(places, filter, query, saved) {
         val q = query.trim()
+        val eraFilter = BiblicalEra.entries.find { it.name == filter }
+        val eraBooks = eraFilter?.let { era -> bookChronologies.filter { it.era == era }.map { it.bookId }.toSet() }
         places.filter { place ->
-            (place.name.contains(q, true) || place.modern.contains(q, true)) && when (filter) {
-                "OT" -> place.refs.any { it.book < 40 }
-                "NT" -> place.refs.any { it.book >= 40 }
-                "Saved" -> place.id in saved
+            (place.name.contains(q, true) || place.modern.contains(q, true)) && when {
+                eraBooks != null -> place.refs.any { it.book in eraBooks }
+                filter == "OT" -> place.refs.any { it.book < 40 }
+                filter == "NT" -> place.refs.any { it.book >= 40 }
+                filter == "Saved" -> place.id in saved
                 else -> true
             }
         }
@@ -332,10 +335,11 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
                 }
             )
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                for ((option, label) in listOf(
+                val baseFilters = listOf(
                     "All" to "All Places", "OT" to "Old Testament",
                     "NT" to "New Testament", "Saved" to "Saved Places"
-                )) {
+                ) + BiblicalEra.entries.map { it.name to it.title }
+                for ((option, label) in baseFilters) {
                     FilterChip(filter == option, {
                         filter = option; journeyId = null; touring = false; selectedId = null; clusterIds = emptyList()
                         keyboard?.hide()

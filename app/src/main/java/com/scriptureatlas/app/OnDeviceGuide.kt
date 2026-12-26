@@ -10,7 +10,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -82,7 +84,9 @@ internal fun StudyAssistantScreen(
     translation: Translation,
     currentAddress: Address,
     openVerse: (Address) -> Unit,
-    explore: (String) -> Unit
+    explore: (String) -> Unit,
+    onSaveToNotebook: (title: String, body: String) -> Unit = { _, _ -> },
+    onMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -274,7 +278,7 @@ internal fun StudyAssistantScreen(
             }
 
             itemsIndexed(turns) { _, turn ->
-                StudyTurnView(turn, bible, openVerse, explore)
+                StudyTurnView(turn, bible, openVerse, explore, onSaveToNotebook, onMessage)
             }
 
             pendingQuestion?.let { q ->
@@ -340,8 +344,11 @@ private fun StudyTurnView(
     turn: StudyTurn,
     bible: Scripture,
     openVerse: (Address) -> Unit,
-    explore: (String) -> Unit
+    explore: (String) -> Unit,
+    onSaveToNotebook: (title: String, body: String) -> Unit,
+    onMessage: (String) -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Surface(
             shape = RoundedCornerShape(14.dp),
@@ -368,6 +375,21 @@ private fun StudyTurnView(
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(turn.answer, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString("${turn.question}\n\n${turn.answer}"))
+                        onMessage("Copied study answer.")
+                    }) { Text("Copy") }
+                    TextButton(onClick = {
+                        val citationsSummary = buildString {
+                            if (turn.citations.verses.isNotEmpty()) {
+                                append("\n\nReferences: ")
+                                append(turn.citations.verses.joinToString(", ") { bible.label(it) })
+                            }
+                        }
+                        onSaveToNotebook(turn.question.take(80), turn.answer + citationsSummary)
+                    }) { Text("Save to Notebook") }
+                }
                 val c = turn.citations
                 if (c.verses.isNotEmpty() || c.bookIds.isNotEmpty() || c.places.isNotEmpty() || c.people.isNotEmpty()) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -406,8 +428,11 @@ internal fun OnDeviceStudyGuideCard(
     bible: Scripture,
     verse: Verse,
     translation: Translation,
-    links: List<Reference>?
+    links: List<Reference>?,
+    onSaveToNotebook: (title: String, body: String) -> Unit = { _, _ -> },
+    onMessage: (String) -> Unit = {}
 ) {
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val model: GenerativeModel? = remember {
         try { Generation.getClient() } catch (_: Throwable) { null }
@@ -610,6 +635,18 @@ internal fun OnDeviceStudyGuideCard(
                     }
                     answer?.takeIf { it.isNotBlank() }?.let { text ->
                         Text(text, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.bodyMedium)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TextButton(onClick = {
+                                clipboard.setText(AnnotatedString("${bible.label(verse.address)} (${translation.name})\n\n$text"))
+                                onMessage("Copied study guide summary.")
+                            }) { Text("Copy") }
+                            TextButton(onClick = {
+                                onSaveToNotebook(
+                                    "Study: ${bible.label(verse.address)}",
+                                    "${bible.label(verse.address)} (${translation.name})\n\"${verse.text}\"\n\n$text"
+                                )
+                            }) { Text("Save to Notebook") }
+                        }
                         Text(
                             "Generated on-device from your local Scripture, chapter context, and timeline. Always compare with the biblical text.",
                             style = MaterialTheme.typography.labelSmall,

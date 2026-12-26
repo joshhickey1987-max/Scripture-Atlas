@@ -128,37 +128,108 @@ internal val profiles = listOf(
         relationships = listOf(PersonLink("Paul", "Hosted Paul’s group", "Acts 16:15")))
 )
 
+private data class LineageGroup(val title: String, val subtitle: String, val steps: List<Pair<String, String>>)
+
+private val lineageGroups = listOf(
+    LineageGroup(
+        "The Patriarchs",
+        "Genesis 12–50 · Covenant family line",
+        listOf(
+            "Abraham" to "Covenant patriarch · Wife: Sarah",
+            "Isaac" to "Son of Abraham & Sarah · Wife: Rebekah",
+            "Jacob" to "Renamed Israel · Father of the twelve tribes",
+            "Joseph of Egypt" to "Son of Jacob · Preserves his family in Egypt"
+        )
+    ),
+    LineageGroup(
+        "House of David",
+        "Ruth 4 & 1–2 Samuel · Royal lineage",
+        listOf(
+            "Ruth" to "Moabite ancestor of David (Ruth 4:17)",
+            "Jesse" to "Grandson of Ruth · Father of David",
+            "David" to "King of Israel · Wife: Bathsheba",
+            "Solomon" to "Son of David & Bathsheba · Built First Temple"
+        )
+    ),
+    LineageGroup(
+        "Paul’s Ministry Network",
+        "Acts 13–28 & Epistles · Documented coworkers",
+        listOf(
+            "Paul" to "Apostle to the Gentiles",
+            "Barnabas" to "Commissioned with Paul in Antioch (Acts 13:2)",
+            "Silas" to "Travel companion in Macedonia (Acts 15:40)",
+            "Timothy" to "Coworker named in letters (Acts 16:3)",
+            "Lydia" to "Hosted the mission team in Philippi (Acts 16:15)",
+            "Peter" to "Documented encounter in Jerusalem (Galatians 1:18)"
+        )
+    )
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PeopleExplorer(name: String, bible: Scripture, navigate: (String) -> Unit, open: (Address) -> Unit) {
     val profile = profiles.firstOrNull { it.name == name }
     var query by rememberSaveable { mutableStateOf("") }
     var testament by rememberSaveable { mutableStateOf("All People") }
+    var peopleMode by rememberSaveable { mutableStateOf("Directory") }
     val uri = LocalUriHandler.current
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (profile == null) {
             item {
                 CenteredHeading("People of Scripture")
-                OutlinedTextField(query, { query = it }, label = { Text("Find a Person") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth())
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("All People", "Old Testament", "New Testament").forEach { label ->
-                        FilterChip(testament == label, { testament = label }, label = { Text(label) })
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(peopleMode == "Directory", { peopleMode = "Directory" }, label = { Text("All 43 People") }, modifier = Modifier.weight(1f))
+                    FilterChip(peopleMode == "Trees", { peopleMode = "Trees" }, label = { Text("Family Trees") }, modifier = Modifier.weight(1f))
+                }
+                if (peopleMode == "Directory") {
+                    OutlinedTextField(query, { query = it }, label = { Text("Find a Person") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth())
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("All People", "Old Testament", "New Testament").forEach { label ->
+                            FilterChip(testament == label, { testament = label }, label = { Text(label) })
+                        }
                     }
                 }
             }
-            val matching = profiles.filter { person ->
-                val book = bible.parser.parse(person.passages.first())?.book ?: 1
-                (person.name.contains(query.trim(), true) || person.detail.contains(query.trim(), true)) &&
-                    when (testament) {
-                        "Old Testament" -> book < 40
-                        "New Testament" -> book >= 40
-                        else -> true
+            if (peopleMode == "Trees") {
+                items(lineageGroups, key = { it.title }) { group ->
+                    Surface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(group.title, style = MaterialTheme.typography.titleLarge, fontFamily = androidx.compose.ui.text.font.FontFamily.Serif)
+                            Text(group.subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            group.steps.forEachIndexed { idx, (personName, role) ->
+                                if (idx > 0) Text("   ↓", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                                OutlinedButton(
+                                    onClick = { navigate("People/$personName") },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Text(personName, style = MaterialTheme.typography.titleSmall)
+                                        Text(role, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
                     }
-            }.sortedBy { it.name }
-            if (matching.isEmpty()) item { Text("No people match your search.") }
-            items(matching, key = { it.name }) { person ->
-                Entry(person.name, person.passages.first()) { navigate("People/" + person.name) }
+                }
+            } else {
+                val matching = profiles.filter { person ->
+                    val book = bible.parser.parse(person.passages.first())?.book ?: 1
+                    (person.name.contains(query.trim(), true) || person.detail.contains(query.trim(), true)) &&
+                        when (testament) {
+                            "Old Testament" -> book < 40
+                            "New Testament" -> book >= 40
+                            else -> true
+                        }
+                }.sortedBy { it.name }
+                if (matching.isEmpty()) item { Text("No people match your search.") }
+                items(matching, key = { it.name }) { person ->
+                    Entry(person.name, person.passages.first()) { navigate("People/" + person.name) }
+                }
             }
         } else {
             item {

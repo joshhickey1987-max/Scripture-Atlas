@@ -44,6 +44,17 @@ class AtlasSmoke : Instrumentation() {
             for ((title, refs) in harmony) {
                 check(refs.all { bible.resolve(it) != null }) { title }
             }
+            for (stage in bigStoryStages) {
+                check(bible.resolve(stage.keyPassage) != null) { stage.title }
+                check(stage.place == null || atlas.places.any { it.name == stage.place }) { stage.title }
+            }
+            for (echo in prophecyEchoes) {
+                check(bible.resolve(echo.otRef) != null && bible.resolve(echo.ntRef) != null) { echo.title }
+            }
+            for (term in biblicalGlossary) {
+                check(term.passages.all { bible.resolve(it) != null }) { term.term }
+            }
+            check(chronologicalChapters(bible.books).size == 1189)
             check(atlas.places.any { it.name == "Jerusalem" && it.refs.any { ref -> bible.verse(ref) != null } })
             check(bible.verse(genesis, Translation.KJV)?.text?.contains("the heaven and the earth") == true)
             check(bible.verse(genesis, Translation.WEB)?.text?.contains("the heavens and the earth") == true)
@@ -69,7 +80,7 @@ class AtlasSmoke : Instrumentation() {
             check(direct.all { bible.examples(it.source, it.target).isNotEmpty() })
 
             val databaseFile = java.io.File.createTempFile("atlas-smoke-", ".db", targetContext.cacheDir)
-            val sample = SavedVerse(address, bookmarked = true, highlighted = true, note = "Instrumentation")
+            val sample = SavedVerse(address, bookmarked = true, highlighted = true, note = "Instrumentation", highlightColor = 1)
             android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(databaseFile, null).use { legacy ->
                 legacy.execSQL("""CREATE TABLE saved(book INTEGER NOT NULL, chapter INTEGER NOT NULL,
                     verse INTEGER NOT NULL, bookmark INTEGER NOT NULL, highlight INTEGER NOT NULL,
@@ -79,6 +90,13 @@ class AtlasSmoke : Instrumentation() {
             }
             StudyLibrary(targetContext, databaseFile.absolutePath).use {
                 check(it.all() == listOf(sample))
+                val colored = sample.copy(highlightColor = 3)
+                it.save(colored)
+                check(it.all().single().highlightColor == 3)
+                val noteId = it.saveNote(null, "Sermon Study", "Read Daniel 7:13 and Mark 14:62")
+                check(it.notes().any { n -> n.id == noteId && n.title == "Sermon Study" })
+                it.recordHistory(address)
+                check(it.recentHistory().firstOrNull()?.book == address.book)
                 it.createCollection("Daniel and Revelation")
                 val id = it.collections().single().id
                 check(it.renameCollection(id, "Prophecy Study"))
@@ -87,10 +105,18 @@ class AtlasSmoke : Instrumentation() {
                 check(id in it.collectionsContaining(address))
                 check(it.collectionPassages(id) == listOf(address))
                 val serialized = PersonalBackup.serialize(
-                    PersonalBackupData(listOf(sample), listOf(BackupCollection("Prophecy Study", listOf(address))), setOf("Jerusalem"), mapOf("CANON" to setOf("0")))
+                    PersonalBackupData(
+                        listOf(colored),
+                        listOf(BackupCollection("Prophecy Study", listOf(address))),
+                        setOf("Jerusalem"),
+                        mapOf("CHRONOLOGICAL" to setOf("0")),
+                        listOf(BackupNote("Sermon Study", "Read Daniel 7:13"))
+                    )
                 )
                 val parsed = PersonalBackup.parse(serialized)
-                check(parsed.savedVerses == listOf(sample) && parsed.collections.single().title == "Prophecy Study")
+                check(parsed.savedVerses == listOf(colored) && parsed.collections.single().title == "Prophecy Study" && parsed.studyNotes.size == 1)
+                it.deleteNote(noteId)
+                check(it.notes().isEmpty())
                 it.setCollectionPassage(id, address, false)
                 check(it.collectionPassages(id).isEmpty())
                 it.deleteCollection(id)
@@ -99,7 +125,7 @@ class AtlasSmoke : Instrumentation() {
                 check(it.all().isEmpty())
             }
 
-            report.putString("stream", "\nPASS: translations, canon, chronology, harmony, reference resolution, navigation, search, cross-references, paths, personal database migration, backup and collection round trip\n")
+            report.putString("stream", "\nPASS: translations, canon, chronology, harmony, companions, reference resolution, navigation, search, cross-references, paths, v1->v3 migration, notebook, history, backup v2 and collection round trip\n")
             finish(Activity.RESULT_OK, report)
         } catch (failure: Throwable) {
             report.putString("stream", "\nFAIL: " + failure.stackTraceToString())

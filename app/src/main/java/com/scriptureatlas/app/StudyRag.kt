@@ -143,13 +143,28 @@ internal fun gatherStudyContext(
         theme.passages.take(2).forEach { ref -> bible.resolve(ref)?.let(citedVerses::add) }
     }
 
-    // 6. Match Atlas places
+    // 6. Match Atlas places & Biblical Glossary
     val matchedPlaces = places.filter { place ->
         keywords.any { kw -> kw.length >= 4 && (place.name.contains(kw, true) || place.modern.contains(kw, true)) }
     }.take(3)
     matchedPlaces.forEach { place ->
         citedPlaces.add(place.name)
         place.refs.firstOrNull { bible.verse(it) != null }?.let(citedVerses::add)
+    }
+    val matchedGlossary = biblicalGlossary.filter { entry ->
+        question.contains(entry.term, true) || keywords.any { kw ->
+            entry.term.contains(kw, true) || entry.definition.contains(kw, true)
+        }
+    }.take(3)
+    matchedGlossary.forEach { g ->
+        g.passages.firstOrNull()?.let { bible.resolve(it)?.let(citedVerses::add) }
+    }
+    val matchedProphecies = prophecyEchoes.filter { p ->
+        keywords.any { kw -> p.title.contains(kw, true) || p.connectionNote.contains(kw, true) }
+    }.take(2)
+    matchedProphecies.forEach { p ->
+        bible.resolve(p.otRef)?.let(citedVerses::add)
+        bible.resolve(p.ntRef)?.let(citedVerses::add)
     }
 
     // 7. FTS4 search in Scripture if we need more verses
@@ -174,6 +189,16 @@ internal fun gatherStudyContext(
     }
 
     val contextBlock = buildString {
+        if (matchedGlossary.isNotEmpty()) {
+            appendLine("GLOSSARY DEFINITIONS:")
+            matchedGlossary.forEach { g -> appendLine("- ${g.term}: ${g.definition}") }
+        }
+        if (matchedProphecies.isNotEmpty()) {
+            appendLine("PROPHECY & NT ECHOES:")
+            matchedProphecies.forEach { p ->
+                appendLine("- ${p.title} (${p.otRef} -> ${p.ntRef}): ${p.connectionNote}")
+            }
+        }
         if (matchedBookEntries.isNotEmpty()) {
             appendLine("BOOK CHRONOLOGY & OVERLAPS:")
             matchedBookEntries.forEach { entry ->
@@ -216,6 +241,17 @@ internal fun gatherStudyContext(
     }.trim()
 
     val offlineBrief = buildString {
+        if (matchedGlossary.isNotEmpty()) {
+            matchedGlossary.forEach { g ->
+                appendLine("${g.term} (${g.category}): ${g.definition}")
+            }
+            appendLine()
+        }
+        if (matchedProphecies.isNotEmpty()) {
+            appendLine("Prophecy & NT Echoes:")
+            matchedProphecies.forEach { p -> appendLine("• ${p.title} (${p.otRef} → ${p.ntRef}): ${p.connectionNote}") }
+            appendLine()
+        }
         if (matchedBookEntries.isNotEmpty()) {
             matchedBookEntries.forEach { entry ->
                 val name = bible.books[entry.bookId - 1].name

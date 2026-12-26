@@ -23,19 +23,25 @@ internal fun Explore(page: String, bible: Scripture, select: (String) -> Unit, o
         page.startsWith("Biblical Atlas") -> ImmersiveExplore(back) {
             BiblicalAtlas(bible, page.substringAfter('/', "").ifBlank { null }, open)
         }
+        page == "Big Story" -> BigStoryExplorer(bible, open, select)
+        page == "Prophecy" -> ProphecyExplorer(bible, open)
+        page == "Glossary" -> GlossaryExplorer(bible, open)
         page.startsWith("Archaeology") -> Archaeology(page.substringAfter('/', ""), bible, select, open)
         page.startsWith("People") -> PeopleExplorer(page.substringAfter('/', ""), bible, select, open)
         page == "Themes" -> ThemeTracker(bible, open)
         page == "Gospel harmony" -> Harmony(bible, open)
         else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
             CenteredHeading("Explore")
-            Entry("Biblical Atlas", "Search places and follow journeys through Scripture") { select("Biblical Atlas") }
+            Entry("The Big Story", "Ten movements tracing Genesis to Revelation") { select("Big Story") }
+            Entry("Timeline", "66 books aligned in time & historical overlap chart") { select("Timeline") }
+            Entry("Biblical Atlas", "Aerial & parchment maps with 628 places and guided tours") { select("Biblical Atlas") }
+            Entry("Connections", "Verse links and paths between all 66 books") { select("Connections") }
+            Entry("Gospel Harmony", "Full parallel passages across the four Gospels") { select("Gospel harmony") }
+            Entry("Prophecy & NT Echoes", "Old Testament promises alongside New Testament echoes") { select("Prophecy") }
+            Entry("People of Scripture", "Profiles, family trees, and ministry networks") { select("People") }
+            Entry("Biblical Glossary", "Plain-English definitions of key historical & biblical terms") { select("Glossary") }
+            Entry("Themes", "Trace 20 central themes across Scripture") { select("Themes") }
             Entry("Archaeology", "Museum records and related passages") { select("Archaeology") }
-            Entry("People of Scripture", "Profiles, family ties and documented encounters") { select("People") }
-            Entry("Themes", "Trace a theme across Scripture") { select("Themes") }
-            Entry("Timeline", "Events and overlapping periods") { select("Timeline") }
-            Entry("Connections", "Verse links and paths between books") { select("Connections") }
-            Entry("Gospel Harmony", "Parallel accounts from the four Gospels") { select("Gospel harmony") }
         }
     }
 }
@@ -240,23 +246,75 @@ internal val harmony = linkedMapOf(
     "Resurrection Morning" to listOf("Matthew 28:1", "Mark 16:1", "Luke 24:1", "John 20:1")
 )
 
+private val harmonyPassageRanges = mapOf(
+    "Baptism of Jesus" to listOf("Matthew 3:13-17", "Mark 1:9-11", "Luke 3:21-22", "John 1:32-34"),
+    "Calming the Storm" to listOf("Matthew 8:23-27", "Mark 4:35-41", "Luke 8:22-25"),
+    "Feeding the Five Thousand" to listOf("Matthew 14:13-21", "Mark 6:30-44", "Luke 9:10-17", "John 6:1-14"),
+    "Peter’s Confession" to listOf("Matthew 16:13-20", "Mark 8:27-30", "Luke 9:18-21", "John 6:66-69"),
+    "Transfiguration" to listOf("Matthew 17:1-8", "Mark 9:2-8", "Luke 9:28-36"),
+    "Triumphal Entry" to listOf("Matthew 21:1-11", "Mark 11:1-10", "Luke 19:28-38", "John 12:12-16"),
+    "Last Supper" to listOf("Matthew 26:26-30", "Mark 14:22-26", "Luke 22:14-20", "John 13:1-5"),
+    "Crucifixion" to listOf("Matthew 27:32-44", "Mark 15:21-32", "Luke 23:26-43", "John 19:16-27"),
+    "Resurrection Morning" to listOf("Matthew 28:1-10", "Mark 16:1-8", "Luke 24:1-12", "John 20:1-10")
+)
+
+private data class HarmonyPassage(val label: String, val startAddress: Address, val verses: List<Verse>)
+
 @Composable
 private fun Harmony(bible: Scripture, open: (Address) -> Unit) {
     var selected by rememberSaveable { mutableStateOf(harmony.keys.first()) }
-    val verses by produceState(emptyList<Verse>(), selected) {
+    var fullPassage by rememberSaveable { mutableStateOf(true) }
+    val accounts by produceState(emptyList<HarmonyPassage>(), selected) {
         value = withContext(Dispatchers.IO) {
-            harmony.getValue(selected).mapNotNull { bible.resolve(it)?.let(bible::verse) }
+            val refs = harmonyPassageRanges[selected] ?: harmony.getValue(selected)
+            refs.mapNotNull { ref ->
+                val range = bible.parser.parseRange(ref) ?: return@mapNotNull null
+                val chapterVerses = bible.chapter(range.start)
+                val startV = range.start.verse ?: 1
+                val endV = range.endVerse ?: startV
+                val slice = chapterVerses.filter { (it.address.verse ?: 0) in startV..endV }
+                if (slice.isEmpty()) null else HarmonyPassage(bible.rangeLabel(range), range.start, slice)
+            }
         }
     }
-    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             CenteredHeading("Gospel Harmony")
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 harmony.keys.forEach { FilterChip(it == selected, { selected = it }, label = { Text(it) }) }
             }
-            Text("Opening Verses for Each Parallel Account", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(fullPassage, { fullPassage = true }, label = { Text("Full Parallel Passages") })
+                FilterChip(!fullPassage, { fullPassage = false }, label = { Text("Opening Verses") })
+            }
         }
-        items(verses, key = { it.id }) { Entry(bible.label(it.address), it.text) { open(it.address) } }
+        items(accounts, key = { it.label }) { account ->
+            Surface(
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(
+                            account.label,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        TextButton(onClick = { open(account.startAddress) }) { Text("Open in Reader ›") }
+                    }
+                    val shown = if (fullPassage) account.verses else account.verses.take(1)
+                    shown.forEach { v ->
+                        Text(
+                            "${v.address.verse}. ${v.text}",
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

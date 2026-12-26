@@ -5,16 +5,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class BackupCollection(val title: String, val passages: List<Address>)
+internal data class BackupNote(val title: String, val body: String)
 
 internal data class PersonalBackupData(
     val savedVerses: List<SavedVerse>,
     val collections: List<BackupCollection>,
     val savedPlaces: Set<String>,
-    val readingPlans: Map<String, Set<String>>
+    val readingPlans: Map<String, Set<String>>,
+    val studyNotes: List<BackupNote> = emptyList()
 )
 
 internal object PersonalBackup {
-    private const val FORMAT_VERSION = 1
+    private const val FORMAT_VERSION = 2
 
     fun serialize(data: PersonalBackupData): String {
         val root = JSONObject()
@@ -30,6 +32,7 @@ internal object PersonalBackup {
                 put("verse", verse)
                 put("bookmarked", item.bookmarked)
                 put("highlighted", item.highlighted)
+                put("highlightColor", item.highlightColor)
                 put("note", item.note)
             })
         }
@@ -48,6 +51,15 @@ internal object PersonalBackup {
             })
         }
         root.put("collections", collectionsJson)
+
+        val notesJson = JSONArray()
+        for (note in data.studyNotes) {
+            notesJson.put(JSONObject().apply {
+                put("title", note.title)
+                put("body", note.body)
+            })
+        }
+        root.put("studyNotes", notesJson)
 
         val placesJson = JSONArray()
         for (placeId in data.savedPlaces.sorted()) placesJson.put(placeId)
@@ -75,12 +87,15 @@ internal object PersonalBackup {
                 val chapter = obj.optInt("chapter", 0)
                 val verse = obj.optInt("verse", 0)
                 if (book in 1..66 && chapter > 0 && verse > 0) {
-                    add(SavedVerse(
-                        Address(book, chapter, verse),
-                        obj.optBoolean("bookmarked", false),
-                        obj.optBoolean("highlighted", false),
-                        obj.optString("note", "")
-                    ))
+                    add(
+                        SavedVerse(
+                            Address(book, chapter, verse),
+                            obj.optBoolean("bookmarked", false),
+                            obj.optBoolean("highlighted", false),
+                            obj.optString("note", ""),
+                            obj.optInt("highlightColor", 1).coerceIn(1, 5)
+                        )
+                    )
                 }
             }
         }
@@ -107,6 +122,16 @@ internal object PersonalBackup {
             }
         }
 
+        val studyNotes = buildList {
+            val arr = root.optJSONArray("studyNotes") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val title = obj.optString("title", "").trim()
+                val body = obj.optString("body", "")
+                if (title.isNotEmpty() || body.isNotBlank()) add(BackupNote(title.ifEmpty { "Study Note" }, body))
+            }
+        }
+
         val savedPlaces = buildSet {
             val arr = root.optJSONArray("savedPlaces") ?: JSONArray()
             for (i in 0 until arr.length()) {
@@ -127,7 +152,7 @@ internal object PersonalBackup {
                 })
             }
         }
-        return PersonalBackupData(savedVerses, collections, savedPlaces, readingPlans)
+        return PersonalBackupData(savedVerses, collections, savedPlaces, readingPlans, studyNotes)
     }
 
     fun exportFromDevice(context: Context, library: StudyLibrary): String {
@@ -135,6 +160,7 @@ internal object PersonalBackup {
         val collections = library.collections().map { col ->
             BackupCollection(col.title, library.collectionPassages(col.id))
         }
+        val notes = library.notes().map { BackupNote(it.title, it.body) }
         val atlasPrefs = context.getSharedPreferences("atlas_places", 0)
         val savedPlaces = atlasPrefs.getStringSet("saved", emptySet()).orEmpty().toSet()
         val planPrefs = context.getSharedPreferences("reading_plans", 0)
@@ -145,7 +171,7 @@ internal object PersonalBackup {
                 }
             }
         }
-        return serialize(PersonalBackupData(saved, collections, savedPlaces, plans))
+        return serialize(PersonalBackupData(saved, collections, savedPlaces, plans, notes))
     }
 
     fun restoreToDevice(context: Context, library: StudyLibrary, jsonText: String): Int {
@@ -155,6 +181,12 @@ internal object PersonalBackup {
             library.createCollection(col.title)
             val id = library.collections().firstOrNull { it.title.equals(col.title, true) }?.id ?: continue
             for (address in col.passages) library.setCollectionPassage(id, address, true)
+        }
+        val existingNotes = library.notes().map { it.title to it.body }.toSet()
+        for (note in data.studyNotes) {
+            if ((note.title to note.body) !in existingNotes) {
+                library.saveNote(null, note.title, note.body)
+            }
         }
         if (data.savedPlaces.isNotEmpty()) {
             val atlasPrefs = context.getSharedPreferences("atlas_places", 0)
@@ -170,6 +202,6 @@ internal object PersonalBackup {
             }
             editor.apply()
         }
-        return data.savedVerses.size + data.collections.size + data.savedPlaces.size
+        return data.savedVerses.size + data.collections.size + data.studyNotes.size + data.savedPlaces.size
     }
 }

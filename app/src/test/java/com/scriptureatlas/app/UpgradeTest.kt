@@ -122,4 +122,65 @@ class UpgradeTest {
         assertEquals(VerseRange(Address(27, 7, 13), null), findEmbeddedReference("What does Daniel 7:13 mean?", parser))
         assertEquals(VerseRange(Address(43, 3, 16), 18), findEmbeddedReference("Explain John 3:16-18 please", parser))
     }
+
+    @Test fun speechChunksGroupVersesSmoothlyAndTrackVerseOffsets() {
+        val verses = listOf(
+            Verse(101, Address(19, 23, 1), "The LORD is my shepherd; I shall not want."),
+            Verse(102, Address(19, 23, 2), "He makes me lie down in green pastures; He leads me beside quiet waters."),
+            Verse(103, Address(19, 23, 3), "He restores my soul; He guides me in the paths of righteousness for the sake of His name.")
+        )
+        val chunks = buildSpeechChunks(verses, targetLength = 100)
+        assertEquals(2, chunks.size)
+        assertEquals(101, chunks.first().verseIdAt(0))
+        val secondSpan = chunks.first().spans[1]
+        assertEquals(102, chunks.first().verseIdAt(secondSpan.startOffset + 2))
+        assertEquals(103, chunks.last().spans.last().verseId)
+    }
+
+    @Test fun chronologicalReadingPlanCoversAllSixtySixBooksWithoutDuplicates() {
+        val canonicalCounts = intArrayOf(
+            50, 40, 27, 36, 34, 24, 21, 4, 31, 24, 22, 25, 29, 36, 10, 13, 10, 42, 150, 31, 12, 8,
+            66, 52, 5, 48, 12, 14, 3, 9, 1, 4, 7, 3, 3, 3, 2, 14, 4,
+            28, 16, 24, 21, 28, 16, 16, 13, 6, 6, 4, 4, 5, 3, 6, 4, 3, 1, 13, 5, 5, 3, 5, 1, 1, 1, 22
+        )
+        val books = canonicalCounts.mapIndexed { idx, count -> Book(idx + 1, "Book${idx + 1}", "B${idx + 1}", count) }
+        val chapters = chronologicalChapters(books)
+        assertEquals(1189, chapters.size)
+        assertEquals(1189, chapters.toSet().size)
+        assertEquals((1..66).toSet(), chronologicalBookOrder().map { it.first }.toSet())
+        assertEquals(1, chapters.first().book)
+        assertEquals(66, chapters.last().book)
+    }
+
+    @Test fun bookOutlinesGlossaryAndProphecyEchoesAreComplete() {
+        assertEquals((1..66).toSet(), bookOutlines.keys)
+        assertTrue(bookOutlines.values.all { it.isNotEmpty() })
+        assertEquals(10, bigStoryStages.size)
+        assertTrue(biblicalGlossary.size >= 30)
+        assertTrue(prophecyEchoes.size >= 12)
+        assertEquals(HighlightColor.TERRACOTTA, HighlightColor.fromId(3))
+        assertEquals(HighlightColor.GOLD, HighlightColor.fromId(99))
+    }
+
+    @Test fun noteReferenceExtractorFindsMultipleEmbeddedReferences() {
+        val parser = ReferenceParser(
+            listOf(
+                Book(19, "Psalms", "Ps", 150),
+                Book(45, "Romans", "Rom", 16),
+                Book(46, "1 Corinthians", "1 Cor", 16),
+                Book(49, "Ephesians", "Eph", 6)
+            )
+        )
+        val text = "Today's study looked at Romans 8:28, 1 Corinthians 13:4-7, Psalm 23:1, and Ephesians 2:8-10 (plus Romans 8:28 again)."
+        val found = extractNoteReferences(text, parser)
+        assertEquals(
+            listOf(
+                VerseRange(Address(45, 8, 28), null),
+                VerseRange(Address(46, 13, 4), 7),
+                VerseRange(Address(19, 23, 1), null),
+                VerseRange(Address(49, 2, 8), 10)
+            ),
+            found
+        )
+    }
 }

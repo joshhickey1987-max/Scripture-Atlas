@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -38,8 +39,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
@@ -171,6 +179,14 @@ private fun Atlas(bible: Scripture, library: StudyLibrary) {
     }
     var size by remember { mutableIntStateOf(prefs.getInt("size", 20)) }
     var spacing by remember { mutableIntStateOf(prefs.getInt("spacing", 10)) }
+    var paragraphMode by remember { mutableStateOf(prefs.getBoolean("paragraph_mode", false)) }
+    var parallelTranslation by rememberSaveable {
+        mutableStateOf(
+            prefs.getString("parallel_translation", null)?.let { name ->
+                Translation.entries.find { it.name == name }
+            }
+        )
+    }
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var page by rememberSaveable { mutableStateOf("") }
     var book by rememberSaveable { mutableIntStateOf(prefs.getInt("book", 1)) }
@@ -179,6 +195,7 @@ private fun Atlas(bible: Scripture, library: StudyLibrary) {
     var navigation by rememberSaveable { mutableIntStateOf(0) }
     val address = Address(book, chapter, number)
     val history = rememberSaveable(saver = historySaver) { mutableStateListOf<View>() }
+    val studyTrail = remember { mutableStateListOf<Address>() }
     val snackbar = remember { SnackbarHostState() }
     var about by rememberSaveable { mutableStateOf(false) }
     var selectedBook by rememberSaveable { mutableIntStateOf(0) }
@@ -187,7 +204,16 @@ private fun Atlas(bible: Scripture, library: StudyLibrary) {
     var preferences by rememberSaveable { mutableStateOf(false) }
     var full by rememberSaveable { mutableStateOf(false) }
     var saved by remember { mutableStateOf(emptyList<SavedVerse>()) }
-    LaunchedEffect(library) { saved = withContext(Dispatchers.IO) { library.all() } }
+    var studyNotes by remember { mutableStateOf(emptyList<StudyNote>()) }
+    LaunchedEffect(library) {
+        saved = withContext(Dispatchers.IO) { library.all() }
+        studyNotes = withContext(Dispatchers.IO) { library.notes() }
+    }
+    LaunchedEffect(tab, page, book, chapter) {
+        if (tab == Tab.BIBLE && page == "chapter") {
+            withContext(Dispatchers.IO) { library.recordHistory(Address(book, chapter, number)) }
+        }
+    }
 
     val selectedVerse by produceState<Verse?>(null, selectedBook, selectedChapter, selectedVerseNum, translation) {
         value = if (selectedBook in 1..66 && selectedChapter > 0 && selectedVerseNum > 0) {
@@ -218,6 +244,40 @@ private fun Atlas(bible: Scripture, library: StudyLibrary) {
         compareBook = 0; compareChapter = 0; compareVerse = 0; compareEndVerse = 0
     }
 
+    fun saveVerses(items: List<SavedVerse>) {
+        if (items.isEmpty()) return
+        scope.launch {
+            try {
+                writeLock.withLock {
+                    withContext(Dispatchers.IO) {
+                        items.forEach { library.save(it) }
+                    }
+                    val updatedMap = saved.associateBy { it.address }.toMutableMap()
+                    items.forEach { item ->
+                        if (item.bookmarked || item.highlighted || item.note.isNotBlank()) {
+                            updatedMap[item.address] = item
+                        } else {
+                            updatedMap.remove(item.address)
+                        }
+                    }
+                    saved = updatedMap.values.sortedWith(compareBy({ it.address.book }, { it.address.chapter }, { it.address.verse }))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: android.database.sqlite.SQLiteException) {
+                snackbar.showSnackbar("Could not save your changes. Please try again.")
+            }
+        }
+    }
+
+    fun saveToNotebook(title: String, body: String) {
+        scope.launch {
+            withContext(Dispatchers.IO) { library.saveNote(null, title, body) }
+            studyNotes = withContext(Dispatchers.IO) { library.notes() }
+            snackbar.showSnackbar("Saved to Study Notebook.")
+        }
+    }
+
     fun position(at: Address) {
         book = at.book
         chapter = at.chapter
@@ -244,6 +304,34 @@ private fun Atlas(bible: Scripture, library: StudyLibrary) {
         navigation++
     }
     fun openCanonical(at: Address) = open(comparisonAddress(at, translation))
+    fun followCrossReference(fromCanonical: Address, toCanonical: Address) {
+        if (studyTrail.isEmpty() || studyTrail.last() != fromCanonical) {
+            if (studyTrail.size >= 12) studyTrail.removeAt(0)
+            studyTrail.add(fromCanonical)
+        }
+        if (studyTrail.lastOrNull() != toCanonical) {
+            if (studyTrail.size >= 12) studyTrail.removeAt(0)
+            studyTrail.add(toCanonical)
+        }
+        openCanonical(toCanonical)
+    }
+    fun saveStudyTrail() {
+        val snapshot = studyTrail.toList()
+        if (snapshot.isEmpty()) return
+        val title = "Study Trail: " + bible.label(snapshot.first())
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                library.createCollection(title)
+                val target = library.collections().firstOrNull { it.title.equals(title, ignoreCase = true) }
+                if (target != null) {
+                    snapshot.forEach { addr ->
+                        library.setCollectionPassage(target.id, addr.copy(verse = addr.verse ?: 1), true)
+                    }
+                }
+            }
+            snackbar.showSnackbar("Saved ${snapshot.size} verses to \"$title\".")
+        }
+    }
     fun back() {
         if (full) full = false
         else if (history.isNotEmpty()) {
@@ -328,20 +416,44 @@ private fun Atlas(bible: Scripture, library: StudyLibrary) {
                                     position(comparisonAddress(canonicalComparisonAddress(Address(book, chapter, number), translation), version))
                                     translation = version
                                     prefs.edit().putString("translation", version.name).apply()
+                                    if (parallelTranslation == version) {
+                                        parallelTranslation = null
+                                        prefs.edit().remove("parallel_translation").apply()
+                                    }
                                     navigation++
                                 },
+                                parallelTranslation = parallelTranslation,
+                                selectParallel = { second ->
+                                    parallelTranslation = second?.takeIf { it != translation }
+                                    prefs.edit().apply {
+                                        if (parallelTranslation == null) remove("parallel_translation")
+                                        else putString("parallel_translation", parallelTranslation!!.name)
+                                    }.apply()
+                                },
+                                night = night,
+                                paragraphMode = paragraphMode,
                                 size = size,
                                 spacing = spacing,
                                 saved = saved,
+                                studyTrail = studyTrail.toList(),
+                                onClearTrail = { studyTrail.clear() },
+                                onSaveTrail = ::saveStudyTrail,
                                 full = full,
                                 toggle = { full = !full },
                                 books = { full = false; show(Tab.BIBLE) },
                                 openTimeline = { bookId -> full = false; show(Tab.EXPLORE, "Timeline/book:$bookId") },
+                                openPlace = { place -> full = false; show(Tab.EXPLORE, "Biblical Atlas/$place") },
                                 open = { open(it, false) },
+                                openCanonical = ::openCanonical,
                                 choose = { position(it.address); selectVerse(it) },
                                 position = { position(it) }
                             )
-                        } else Books(bible, translation) { open(it) }
+                        } else Books(
+                            bible = bible,
+                            translation = translation,
+                            openTimeline = { bookId -> show(Tab.EXPLORE, "Timeline/book:$bookId") },
+                            openPlace = { place -> show(Tab.EXPLORE, "Biblical Atlas/$place") }
+                        ) { open(it) }
                         Tab.EXPLORE -> exploreState.SaveableStateProvider(page) {
                             Explore(page, bible, { show(Tab.EXPLORE, it) }, ::openCanonical, ::back)
                         }
@@ -369,15 +481,19 @@ private fun Atlas(bible: Scripture, library: StudyLibrary) {
                                     translation = translation,
                                     currentAddress = address,
                                     openVerse = ::openCanonical,
-                                    explore = { route -> show(Tab.EXPLORE, route) }
+                                    explore = { route -> show(Tab.EXPLORE, route) },
+                                    onSaveToNotebook = ::saveToNotebook,
+                                    onMessage = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
                                 )
                             } else {
                                 Search(
                                     bible = bible,
                                     translation = translation,
                                     saved = saved,
+                                    studyNotes = studyNotes,
                                     openSaved = ::openCanonical,
                                     open = { open(it) },
+                                    openNotebook = { show(Tab.LIBRARY, "notebook") },
                                     compareRange = { range -> openCompare(canonicalComparisonAddress(range.start, translation), range.endVerse) },
                                     explore = { route -> show(Tab.EXPLORE, route) }
                                 )
@@ -386,6 +502,18 @@ private fun Atlas(bible: Scripture, library: StudyLibrary) {
                         Tab.LIBRARY -> when (page) {
                             "plans" -> ReadingPlans(bible, ::openCanonical)
                             "collections" -> Collections(bible, library, saved, ::openCanonical)
+                            "notebook" -> StudyNotebook(
+                                bible = bible,
+                                library = library,
+                                openVerse = ::openCanonical,
+                                onMessage = { msg ->
+                                    scope.launch {
+                                        studyNotes = withContext(Dispatchers.IO) { library.notes() }
+                                        snackbar.showSnackbar(msg)
+                                    }
+                                }
+                            )
+                            "history" -> RecentHistoryScreen(bible, library, ::openCanonical)
                             else -> Library(
                                 bible = bible,
                                 library = library,
@@ -393,6 +521,7 @@ private fun Atlas(bible: Scripture, library: StudyLibrary) {
                                 onRestored = {
                                     scope.launch {
                                         saved = withContext(Dispatchers.IO) { library.all() }
+                                        studyNotes = withContext(Dispatchers.IO) { library.notes() }
                                         snackbar.showSnackbar("Backup restored to your Library.")
                                     }
                                 },
@@ -423,6 +552,25 @@ private fun Atlas(bible: Scripture, library: StudyLibrary) {
                                     label = { Text(mode.label) }
                                 )
                             }
+                        }
+                        Text("Reader Layout", style = MaterialTheme.typography.labelLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = !paragraphMode,
+                                onClick = {
+                                    paragraphMode = false
+                                    prefs.edit().putBoolean("paragraph_mode", false).apply()
+                                },
+                                label = { Text("Verse-by-Verse") }
+                            )
+                            FilterChip(
+                                selected = paragraphMode,
+                                onClick = {
+                                    paragraphMode = true
+                                    prefs.edit().putBoolean("paragraph_mode", true).apply()
+                                },
+                                label = { Text("Paragraphs") }
+                            )
                         }
                         Text("Text Size · $size")
                         Slider(
@@ -466,29 +614,17 @@ private fun Atlas(bible: Scripture, library: StudyLibrary) {
                         library = library,
                         verse = verse,
                         translation = translation,
-                        compare = {
+                        savedAll = saved,
+                        compare = { endVerse ->
                             selectVerse(null)
-                            openCompare(canonicalAddr)
+                            openCompare(canonicalAddr, endVerse)
                         },
                         current = saved.find { it.address == canonicalAddr } ?: saved.find { it.address == verse.address },
                         onMessage = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
-                        save = { item ->
-                            scope.launch {
-                                try {
-                                    writeLock.withLock {
-                                        withContext(Dispatchers.IO) { library.save(item) }
-                                        saved = (saved.filterNot { it.address == item.address } + listOf(item)
-                                            .filter { it.bookmarked || it.highlighted || it.note.isNotBlank() })
-                                            .sortedWith(compareBy({ it.address.book }, { it.address.chapter }, { it.address.verse }))
-                                    }
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: android.database.sqlite.SQLiteException) {
-                                    snackbar.showSnackbar("Could not save your changes. Please try again.")
-                                }
-                            }
-                        },
-                        open = ::openCanonical
+                        save = { item -> saveVerses(listOf(item)) },
+                        saveBatch = ::saveVerses,
+                        onSaveToNotebook = ::saveToNotebook,
+                        openCrossRef = { target -> followCrossReference(canonicalAddr, target) }
                     )
                 }
             }
@@ -514,8 +650,15 @@ internal fun Entry(title: String, subtitle: String = "", click: () -> Unit) {
 }
 
 @Composable
-private fun Books(bible: Scripture, translation: Translation, open: (Address) -> Unit) {
+private fun Books(
+    bible: Scripture,
+    translation: Translation,
+    openTimeline: (Int) -> Unit,
+    openPlace: (String) -> Unit,
+    open: (Address) -> Unit
+) {
     var selected by rememberSaveable { mutableIntStateOf(0) }
+    var overviewOpen by rememberSaveable { mutableStateOf(false) }
     val book = bible.books.getOrNull(selected - 1)
     LazyColumn(contentPadding = PaddingValues(bottom = 20.dp)) {
         item {
@@ -525,7 +668,10 @@ private fun Books(bible: Scripture, translation: Translation, open: (Address) ->
                     Text(translation.title + " · Offline", color = atlasGold)
                 }
             } else Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
-                TextButton(onClick = { selected = 0 }) { Text("‹ All Books") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { selected = 0 }) { Text("‹ All Books") }
+                    TextButton(onClick = { overviewOpen = true }) { Text("Book Overview") }
+                }
                 Heading(book.name)
             }
         }
@@ -555,6 +701,42 @@ private fun Books(bible: Scripture, translation: Translation, open: (Address) ->
             }
         }
     }
+    if (overviewOpen && book != null) {
+        BookIntroductionDialog(
+            book = book,
+            bible = bible,
+            dismiss = { overviewOpen = false },
+            openTimeline = openTimeline,
+            openPlace = openPlace
+        )
+    }
+}
+
+@Composable
+private fun ParallelPicker(
+    primary: Translation,
+    parallel: Translation?,
+    onSelect: (Translation?) -> Unit
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }) {
+            Text(if (parallel == null) "Parallel" else "+ ${parallel.name} ▾")
+        }
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem(
+                text = { Text(if (parallel == null) "✓ Off (Single Translation)" else "Off (Single Translation)") },
+                onClick = { open = false; onSelect(null) }
+            )
+            Translation.entries.filter { it != primary }.forEach { version ->
+                val active = parallel == version
+                DropdownMenuItem(
+                    text = { Text((if (active) "✓ " else "") + version.name + " · " + version.title) },
+                    onClick = { open = false; onSelect(version) }
+                )
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -564,43 +746,68 @@ private fun Reader(
     address: Address,
     translation: Translation,
     selectTranslation: (Translation) -> Unit,
+    parallelTranslation: Translation?,
+    selectParallel: (Translation?) -> Unit,
+    night: Boolean,
+    paragraphMode: Boolean,
     size: Int,
     spacing: Int,
     saved: List<SavedVerse>,
+    studyTrail: List<Address>,
+    onClearTrail: () -> Unit,
+    onSaveTrail: () -> Unit,
     full: Boolean,
     toggle: () -> Unit,
     books: () -> Unit,
     openTimeline: (Int) -> Unit,
+    openPlace: (String) -> Unit,
     open: (Address) -> Unit,
+    openCanonical: (Address) -> Unit,
     choose: (Verse) -> Unit,
     position: (Address) -> Unit
 ) {
+    val activeParallel = parallelTranslation?.takeIf { it != translation }
     val verses by produceState<List<Verse>?>(null, address.book, address.chapter, translation) {
         value = withContext(Dispatchers.IO) { bible.chapter(address, translation) }
     }
+    val parallelByCanonical by produceState<Map<Int, Verse>>(emptyMap(), address.book, address.chapter, activeParallel) {
+        value = if (activeParallel == null) emptyMap() else withContext(Dispatchers.IO) {
+            val targetAddr = comparisonAddress(canonicalComparisonAddress(address.copy(verse = 1), translation), activeParallel)
+            bible.chapter(targetAddr, activeParallel).associateBy {
+                canonicalComparisonAddress(it.address, activeParallel).verse ?: (it.address.verse ?: 0)
+            }
+        }
+    }
     val loadedVerses = verses.orEmpty()
+    val useParagraphs = paragraphMode && activeParallel == null
+    val paragraphs = remember(loadedVerses, useParagraphs) {
+        if (!useParagraphs) emptyList() else loadedVerses.chunked(5)
+    }
     val savedByAddress = remember(saved) { saved.associateBy { it.address } }
     val state = rememberLazyListState()
-    var initialScrolled by remember(address.book, address.chapter, translation) { mutableStateOf(false) }
-    LaunchedEffect(verses) {
+    var initialScrolled by remember(address.book, address.chapter, translation, useParagraphs) { mutableStateOf(false) }
+    LaunchedEffect(verses, useParagraphs) {
         val list = verses ?: return@LaunchedEffect
         if (!initialScrolled && list.isNotEmpty()) {
-            val targetIdx = list.indexOfFirst { (it.address.verse ?: 1) >= (address.verse ?: 1) }
+            val targetVerseIdx = list.indexOfFirst { (it.address.verse ?: 1) >= (address.verse ?: 1) }
                 .takeIf { it >= 0 } ?: list.lastIndex.coerceAtLeast(0)
-            state.scrollToItem(targetIdx)
+            val scrollIdx = if (useParagraphs) targetVerseIdx / 5 else targetVerseIdx
+            state.scrollToItem(scrollIdx)
             initialScrolled = true
         }
     }
     val onPosition by rememberUpdatedState(position)
-    LaunchedEffect(state, loadedVerses) {
+    LaunchedEffect(state, loadedVerses, useParagraphs) {
         if (loadedVerses.isEmpty()) return@LaunchedEffect
         snapshotFlow { state.firstVisibleItemIndex }.collect { index ->
-            loadedVerses.getOrNull(index)?.address?.let(onPosition)
+            val v = if (useParagraphs) paragraphs.getOrNull(index)?.firstOrNull() else loadedVerses.getOrNull(index)
+            v?.address?.let(onPosition)
         }
     }
 
     var speakingVerseId by remember(address.book, address.chapter, translation) { mutableStateOf<Int?>(null) }
     var chapterPickerOpen by rememberSaveable { mutableStateOf(false) }
+    var bookOverviewOpen by rememberSaveable { mutableStateOf(false) }
     val currentBook = bible.books[address.book - 1]
     val chronology = remember(address.book) { bookChronology(address.book) }
     val alongsidePreview = remember(chronology, bible) {
@@ -610,7 +817,10 @@ private fun Reader(
     Column(Modifier.fillMaxSize()) {
         FlowRow(Modifier.fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = books) { Text("Books") }
-            TranslationPicker(translation, selectTranslation)
+            Row {
+                TranslationPicker(translation, selectTranslation)
+                ParallelPicker(translation, activeParallel, selectParallel)
+            }
             TextButton(onClick = toggle) { Text(if (full) "Exit Full Screen" else "Full Screen") }
         }
         Surface(
@@ -624,31 +834,70 @@ private fun Reader(
                 HorizontalDivider(Modifier.width(28.dp), color = MaterialTheme.colorScheme.primary)
                 CenteredHeading(bible.label(address.copy(verse = null)) + " ▾")
                 Text(
-                    translation.name + " · Tap title for chapters · Tap a verse to study",
+                    buildString {
+                        append(translation.name)
+                        if (activeParallel != null) append(" + ${activeParallel.name}")
+                        if (useParagraphs) append(" · Paragraphs")
+                        append(" · Tap title for chapters · Tap a verse to study")
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                chronology?.let { entry ->
-                    val pillText = buildString {
-                        append(entry.era.title)
-                        if (alongsidePreview.isNotEmpty()) append(" · Alongside $alongsidePreview")
-                        append(" →")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    chronology?.let { entry ->
+                        val pillText = buildString {
+                            append(entry.era.title)
+                            if (alongsidePreview.isNotEmpty()) append(" · Alongside $alongsidePreview")
+                            append(" →")
+                        }
+                        Surface(
+                            onClick = { openTimeline(address.book) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                        ) {
+                            Text(
+                                pillText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     Surface(
-                        onClick = { openTimeline(address.book) },
+                        onClick = { bookOverviewOpen = true },
                         shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
                     ) {
                         Text(
-                            pillText,
+                            "Book Overview",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
                 }
+            }
+        }
+        if (studyTrail.size >= 2) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Trail:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                studyTrail.forEachIndexed { idx, step ->
+                    AssistChip(
+                        onClick = { openCanonical(step) },
+                        label = { Text(bible.label(step)) }
+                    )
+                    if (idx < studyTrail.lastIndex) {
+                        Text("→", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                TextButton(onClick = onSaveTrail, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Save Trail") }
+                TextButton(onClick = onClearTrail, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Clear") }
             }
         }
         ChapterAudio(currentBook.name, address.chapter, loadedVerses, translation) { speakingVerseId = it }
@@ -657,38 +906,111 @@ private fun Reader(
                 CircularProgressIndicator()
             }
         } else {
+            val primaryColor = MaterialTheme.colorScheme.primary
+            val spokenColor = primaryColor.copy(alpha = 0.16f)
+            val tertiaryColor = MaterialTheme.colorScheme.tertiary
+            val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
             LazyColumn(Modifier.weight(1f), state = state, contentPadding = PaddingValues(20.dp)) {
-                items(loadedVerses, key = { it.id }) { verse ->
-                    val canonical = canonicalComparisonAddress(verse.address, translation)
-                    val record = savedByAddress[canonical] ?: savedByAddress[verse.address]
-                    val marked = record?.highlighted == true
-                    val isSpoken = speakingVerseId == verse.id
-                    val bgColor = when {
-                        isSpoken -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                        marked -> MaterialTheme.colorScheme.secondaryContainer
-                        else -> Color.Transparent
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(bgColor)
-                            .heightIn(min = 48.dp).clickable(role = Role.Button) { choose(verse) }
-                            .padding(vertical = 10.dp, horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Column(Modifier.width(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                verse.address.verse.toString(),
-                                color = MaterialTheme.colorScheme.primary,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                            val badges = buildString {
-                                if (record?.bookmarked == true) append("★")
-                                if (record?.note?.isNotBlank() == true) append("✎")
-                            }
-                            if (badges.isNotEmpty()) {
-                                Text(badges, fontSize = 10.sp, color = MaterialTheme.colorScheme.tertiary)
+                if (useParagraphs) {
+                    items(paragraphs.size, key = { "para:$it" }) { idx ->
+                        val chunk = paragraphs[idx]
+                        val annotated = buildAnnotatedString {
+                            chunk.forEachIndexed { vIdx, verse ->
+                                val canonical = canonicalComparisonAddress(verse.address, translation)
+                                val record = savedByAddress[canonical] ?: savedByAddress[verse.address]
+                                val isSpoken = speakingVerseId == verse.id
+                                val bg = when {
+                                    isSpoken -> spokenColor
+                                    record?.highlighted == true -> HighlightColor.fromId(record.highlightColor)
+                                        .let { if (night) it.darkTint else it.lightTint }
+                                    else -> Color.Unspecified
+                                }
+                                withLink(
+                                    LinkAnnotation.Clickable(
+                                        tag = "v:${verse.id}",
+                                        linkInteractionListener = { choose(verse) }
+                                    )
+                                ) {
+                                    withStyle(
+                                        SpanStyle(
+                                            color = primaryColor,
+                                            fontSize = (size * 0.62f).sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            baselineShift = BaselineShift.Superscript
+                                        )
+                                    ) {
+                                        append("${verse.address.verse}")
+                                        if (record?.bookmarked == true) append("★")
+                                        if (record?.note?.isNotBlank() == true) append("✎")
+                                        append("\u00A0")
+                                    }
+                                    withStyle(SpanStyle(background = bg)) {
+                                        append(verse.text)
+                                    }
+                                }
+                                if (vIdx < chunk.lastIndex) append("  ")
                             }
                         }
-                        Text(verse.text, fontFamily = FontFamily.Serif, fontSize = size.sp, lineHeight = (size + spacing).sp)
+                        Text(
+                            text = annotated,
+                            fontFamily = FontFamily.Serif,
+                            fontSize = size.sp,
+                            lineHeight = (size + spacing + 2).sp,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)
+                        )
+                    }
+                } else {
+                    items(loadedVerses, key = { it.id }) { verse ->
+                        val canonical = canonicalComparisonAddress(verse.address, translation)
+                        val record = savedByAddress[canonical] ?: savedByAddress[verse.address]
+                        val isSpoken = speakingVerseId == verse.id
+                        val bgColor = when {
+                            isSpoken -> spokenColor
+                            record?.highlighted == true -> HighlightColor.fromId(record.highlightColor)
+                                .let { if (night) it.darkTint else it.lightTint }
+                            else -> Color.Transparent
+                        }
+                        val parallelVerse = activeParallel?.let {
+                            parallelByCanonical[canonical.verse ?: (verse.address.verse ?: 0)]
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(bgColor)
+                                .heightIn(min = 48.dp).clickable(role = Role.Button) { choose(verse) }
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(Modifier.width(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    verse.address.verse.toString(),
+                                    color = primaryColor,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                                val badges = buildString {
+                                    if (record?.bookmarked == true) append("★")
+                                    if (record?.note?.isNotBlank() == true) append("✎")
+                                }
+                                if (badges.isNotEmpty()) {
+                                    Text(badges, fontSize = 10.sp, color = tertiaryColor)
+                                }
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    verse.text,
+                                    fontFamily = FontFamily.Serif,
+                                    fontSize = size.sp,
+                                    lineHeight = (size + spacing).sp
+                                )
+                                if (activeParallel != null && parallelVerse != null) {
+                                    Text(
+                                        "${activeParallel.name}: ${parallelVerse.text}",
+                                        fontFamily = FontFamily.Serif,
+                                        fontSize = (size - 3).coerceAtLeast(13).sp,
+                                        lineHeight = (size + spacing - 4).coerceAtLeast(18).sp,
+                                        color = mutedColor
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 bible.adjacent(address, 1)?.let { next ->
@@ -699,11 +1021,12 @@ private fun Reader(
                 }
             }
         }
-        val progress = remember(loadedVerses.size) {
+        val itemCount = if (useParagraphs) paragraphs.size else loadedVerses.size
+        val progress = remember(itemCount) {
             derivedStateOf {
-                if (loadedVerses.isEmpty()) 0f
+                if (itemCount == 0) 0f
                 else if (!state.canScrollForward) 1f
-                else ((state.firstVisibleItemIndex + 1f) / loadedVerses.size).coerceIn(0f, 1f)
+                else ((state.firstVisibleItemIndex + 1f) / itemCount).coerceIn(0f, 1f)
             }
         }
         LinearProgressIndicator(progress = { progress.value }, modifier = Modifier.fillMaxWidth())
@@ -748,6 +1071,16 @@ private fun Reader(
             confirmButton = { TextButton(onClick = { chapterPickerOpen = false }) { Text("Close") } }
         )
     }
+
+    if (bookOverviewOpen) {
+        BookIntroductionDialog(
+            book = currentBook,
+            bible = bible,
+            dismiss = { bookOverviewOpen = false },
+            openTimeline = openTimeline,
+            openPlace = openPlace
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -757,17 +1090,51 @@ private fun VerseSheet(
     library: StudyLibrary,
     verse: Verse,
     translation: Translation,
-    compare: () -> Unit,
+    savedAll: List<SavedVerse>,
+    compare: (Int?) -> Unit,
     current: SavedVerse?,
     onMessage: (String) -> Unit,
     save: (SavedVerse) -> Unit,
-    open: (Address) -> Unit
+    saveBatch: (List<SavedVerse>) -> Unit,
+    onSaveToNotebook: (title: String, body: String) -> Unit,
+    openCrossRef: (Address) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val canonicalAddr = canonicalComparisonAddress(verse.address, translation)
     val saved = current ?: SavedVerse(canonicalAddr, false, false, "")
+    val savedByAddr = remember(savedAll) { savedAll.associateBy { it.address } }
+
+    val chapterVerses by produceState(listOf(verse), verse.address.book, verse.address.chapter, translation) {
+        value = withContext(Dispatchers.IO) {
+            bible.chapter(verse.address, translation).ifEmpty { listOf(verse) }
+        }
+    }
+    val startIdx = remember(chapterVerses, verse.id) {
+        chapterVerses.indexOfFirst { it.id == verse.id }.coerceAtLeast(0)
+    }
+    val maxSpan = remember(chapterVerses, startIdx) {
+        (chapterVerses.size - startIdx).coerceAtLeast(1)
+    }
+    var spanCount by remember(verse.id) { mutableIntStateOf(1) }
+    val selectedVerses = remember(chapterVerses, startIdx, spanCount) {
+        chapterVerses.subList(startIdx, (startIdx + spanCount).coerceAtMost(chapterVerses.size))
+    }
+    val endVerseNumber = selectedVerses.lastOrNull()?.address?.verse
+    val rangeLabel = remember(selectedVerses, bible) {
+        val first = selectedVerses.first().address
+        val last = selectedVerses.last().address
+        if (first == last) bible.label(first) else "${bible.label(first)}–${last.verse}"
+    }
+    val combinedText = remember(selectedVerses) {
+        if (selectedVerses.size == 1) selectedVerses.first().text
+        else selectedVerses.joinToString(" ") { "[${it.address.verse}] ${it.text}" }
+    }
+    val shareCardText = remember(selectedVerses) {
+        selectedVerses.joinToString(" ") { it.text }
+    }
+
     var note by remember(verse.id) { mutableStateOf(saved.note) }
     var explore by remember(verse.id) { mutableStateOf(false) }
     var showCollections by remember(verse.id) { mutableStateOf(false) }
@@ -795,17 +1162,103 @@ private fun VerseSheet(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
-            Heading(bible.label(verse.address))
-            Text(verse.text, fontFamily = FontFamily.Serif, fontSize = 20.sp, modifier = Modifier.padding(vertical = 8.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Heading(rangeLabel)
+                if (maxSpan > 1) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedButton(
+                            onClick = { if (spanCount > 1) spanCount-- },
+                            enabled = spanCount > 1,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) { Text("−") }
+                        Text(
+                            if (spanCount == 1) "1 v" else "$spanCount vv",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = { if (spanCount < maxSpan) spanCount++ },
+                            enabled = spanCount < maxSpan,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) { Text("+") }
+                    }
+                }
+            }
+            Text(combinedText, fontFamily = FontFamily.Serif, fontSize = 19.sp, modifier = Modifier.padding(vertical = 8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { explore = !explore }, modifier = Modifier.weight(1f)) {
                     Text(if (explore) "Hide Connections" else "Explore Verse")
                 }
-                OutlinedButton(onClick = compare, modifier = Modifier.weight(1f)) {
-                    Text("Compare")
+                OutlinedButton(
+                    onClick = { compare(if (selectedVerses.size > 1) endVerseNumber else null) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (selectedVerses.size > 1) "Compare Range" else "Compare")
                 }
             }
-            val share = bible.label(verse.address) + " (" + translation.name + ")\n" + verse.text
+
+            // 5-Color Highlight Swatch Row
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    if (selectedVerses.size > 1) "Highlight Selected Verses ($rangeLabel)" else "Highlight Color",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HighlightColor.entries.forEach { hc ->
+                        val active = saved.highlighted && saved.highlightColor == hc.id
+                        Surface(
+                            onClick = {
+                                val batch = selectedVerses.map { v ->
+                                    val cAddr = canonicalComparisonAddress(v.address, translation)
+                                    val existing = savedByAddr[cAddr] ?: SavedVerse(cAddr, false, false, "")
+                                    existing.copy(highlighted = true, highlightColor = hc.id)
+                                }
+                                saveBatch(batch)
+                                onMessage(
+                                    if (batch.size > 1) "Highlighted ${batch.size} verses in ${hc.label}."
+                                    else "Highlighted in ${hc.label}."
+                                )
+                            },
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (active) hc.swatch.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(if (active) 2.dp else 1.dp, if (active) hc.swatch else MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(Modifier.size(14.dp).clip(CircleShape).background(hc.swatch))
+                                Text(hc.label, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                    if (saved.highlighted || selectedVerses.size > 1) {
+                        TextButton(onClick = {
+                            val batch = selectedVerses.map { v ->
+                                val cAddr = canonicalComparisonAddress(v.address, translation)
+                                val existing = savedByAddr[cAddr] ?: SavedVerse(cAddr, false, false, "")
+                                existing.copy(highlighted = false)
+                            }
+                            saveBatch(batch)
+                            onMessage("Cleared highlight.")
+                        }) { Text("Clear") }
+                    }
+                }
+            }
+
+            val share = "$rangeLabel (${translation.name})\n$combinedText"
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -815,15 +1268,10 @@ private fun VerseSheet(
                     onClick = { save(saved.copy(bookmarked = !saved.bookmarked)) },
                     label = { Text(if (saved.bookmarked) "★ Bookmarked" else "Bookmark") }
                 )
-                FilterChip(
-                    selected = saved.highlighted,
-                    onClick = { save(saved.copy(highlighted = !saved.highlighted)) },
-                    label = { Text(if (saved.highlighted) "Highlighted" else "Highlight") }
-                )
                 AssistChip(
                     onClick = {
                         clipboard.setText(AnnotatedString(share))
-                        onMessage("Copied " + bible.label(verse.address))
+                        onMessage("Copied $rangeLabel")
                     },
                     label = { Text("Copy") }
                 )
@@ -834,7 +1282,16 @@ private fun VerseSheet(
                             putExtra(Intent.EXTRA_TEXT, share)
                         }, null))
                     },
-                    label = { Text("Share") }
+                    label = { Text("Share Text") }
+                )
+                AssistChip(
+                    onClick = {
+                        scope.launch {
+                            val ok = VerseCardRenderer.shareParchmentCard(context, rangeLabel, translation, shareCardText)
+                            if (!ok) onMessage("Could not share verse card image.")
+                        }
+                    },
+                    label = { Text("Share Card") }
                 )
                 FilterChip(
                     selected = showCollections,
@@ -862,7 +1319,13 @@ private fun VerseSheet(
                                             val nextIncluded = !included
                                             scope.launch {
                                                 withContext(Dispatchers.IO) {
-                                                    library.setCollectionPassage(col.id, canonicalAddr, nextIncluded)
+                                                    selectedVerses.forEach { v ->
+                                                        library.setCollectionPassage(
+                                                            col.id,
+                                                            canonicalComparisonAddress(v.address, translation),
+                                                            nextIncluded
+                                                        )
+                                                    }
                                                 }
                                                 memberIds = if (nextIncluded) memberIds + col.id else memberIds - col.id
                                             }
@@ -883,7 +1346,14 @@ private fun VerseSheet(
             TextButton(onClick = { save(saved.copy(note = note)); onMessage("Note saved.") }, enabled = note != saved.note) {
                 Text("Save Note")
             }
-            OnDeviceStudyGuideCard(bible = bible, verse = verse, translation = translation, links = links)
+            OnDeviceStudyGuideCard(
+                bible = bible,
+                verse = verse,
+                translation = translation,
+                links = links,
+                onSaveToNotebook = onSaveToNotebook,
+                onMessage = onMessage
+            )
         }
         if (explore) {
             items(historyEvents.filter { event ->
@@ -905,7 +1375,7 @@ private fun VerseSheet(
                 )
             }
             items(links.orEmpty()) { ref ->
-                Entry(referenceLabel(bible, ref), ref.anchor + " · " + ref.first.text) { open(ref.first.address) }
+                Entry(referenceLabel(bible, ref), ref.anchor + " · " + ref.first.text) { openCrossRef(ref.first.address) }
             }
         }
     }
@@ -919,8 +1389,10 @@ private fun Search(
     bible: Scripture,
     translation: Translation,
     saved: List<SavedVerse>,
+    studyNotes: List<StudyNote>,
     openSaved: (Address) -> Unit,
     open: (Address) -> Unit,
+    openNotebook: () -> Unit,
     compareRange: (VerseRange) -> Unit,
     explore: (String) -> Unit
 ) {
@@ -956,6 +1428,10 @@ private fun Search(
 
     val q = query.trim()
     val matchingNotes = remember(q, saved) { if (q.isEmpty()) emptyList() else saved.filter { it.note.contains(q, true) } }
+    val matchingNotebook = remember(q, studyNotes) {
+        if (q.isEmpty()) emptyList()
+        else studyNotes.filter { it.title.contains(q, true) || it.body.contains(q, true) }.take(8)
+    }
     val matchingBooks = remember(q, bible) { if (q.isEmpty()) emptyList() else bible.books.filter { it.name.contains(q, true) } }
     val matchingPlaces = remember(q, places) {
         if (q.isEmpty()) emptyList()
@@ -973,12 +1449,26 @@ private fun Search(
         if (q.isEmpty()) emptyList()
         else themes.filter { it.title.contains(q, true) || it.text.contains(q, true) }.take(8)
     }
+    val matchingGlossary = remember(q) {
+        if (q.isEmpty()) emptyList()
+        else biblicalGlossary.filter {
+            it.term.contains(q, true) || it.definition.contains(q, true) || it.category.contains(q, true)
+        }.take(8)
+    }
+    val matchingProphecies = remember(q) {
+        if (q.isEmpty()) emptyList()
+        else prophecyEchoes.filter {
+            it.title.contains(q, true) || it.otRef.contains(q, true) || it.ntRef.contains(q, true) || it.connectionNote.contains(q, true)
+        }.take(6)
+    }
 
     val showScripture = scopeFilter == "All" || scopeFilter == "Scripture"
     val showPlaces = scopeFilter == "All" || scopeFilter == "Places"
     val showPeople = scopeFilter == "All" || scopeFilter == "People"
     val showTimeline = scopeFilter == "All" || scopeFilter == "Timeline"
     val showThemes = scopeFilter == "All" || scopeFilter == "Themes"
+    val showGlossary = scopeFilter == "All" || scopeFilter == "Glossary"
+    val showProphecy = scopeFilter == "All" || scopeFilter == "Prophecy"
     val showNotes = scopeFilter == "All" || scopeFilter == "Notes"
 
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -986,7 +1476,7 @@ private fun Search(
             Heading("Study & Search")
             OutlinedTextField(
                 query, { query = it },
-                label = { Text("Search " + translation.name + ", places, people, timeline, notes") },
+                label = { Text("Search " + translation.name + ", glossary, prophecy, places, notes") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 trailingIcon = {
@@ -994,12 +1484,12 @@ private fun Search(
                 }
             )
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("All", "Scripture", "Places", "People", "Timeline", "Themes", "Notes").forEach { option ->
+                listOf("All", "Scripture", "Glossary", "Prophecy", "Places", "People", "Timeline", "Themes", "Notes").forEach { option ->
                     FilterChip(scopeFilter == option, { scopeFilter = option }, label = { Text(option) })
                 }
             }
             if (q.isEmpty()) {
-                Text("Try Daniel 7:13, John 3:16-18, Corinth, David, or covenant", Modifier.padding(vertical = 12.dp))
+                Text("Try Daniel 7:13, John 3:16-18, Sanhedrin, Corinth, David, or covenant", Modifier.padding(vertical = 12.dp))
             } else if (busy) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 6.dp))
             }
@@ -1015,8 +1505,23 @@ private fun Search(
             }
         }
         if (q.isNotEmpty()) {
+            if (showNotes && matchingNotebook.isNotEmpty()) {
+                items(matchingNotebook, key = { "nb:${it.id}" }) {
+                    Entry(it.title, "Study Notebook · " + it.body.take(120)) { openNotebook() }
+                }
+            }
             if (showNotes && matchingNotes.isNotEmpty()) {
-                items(matchingNotes) { Entry(bible.label(it.address), "Note · " + it.note) { openSaved(it.address) } }
+                items(matchingNotes) { Entry(bible.label(it.address), "Verse Note · " + it.note) { openSaved(it.address) } }
+            }
+            if (showGlossary && matchingGlossary.isNotEmpty()) {
+                items(matchingGlossary, key = { "gloss:${it.term}" }) {
+                    Entry(it.term, "Glossary (${it.category}) · ${it.definition}") { explore("Glossary") }
+                }
+            }
+            if (showProphecy && matchingProphecies.isNotEmpty()) {
+                items(matchingProphecies, key = { "proph:${it.title}" }) {
+                    Entry(it.title, "Prophecy · ${it.otRef} → ${it.ntRef}") { explore("Prophecy") }
+                }
             }
             if (showScripture && matchingBooks.isNotEmpty()) {
                 items(matchingBooks, key = { "book:${it.id}" }) { Entry(it.name, "Bible Book") { open(Address(it.id, 1)) } }
@@ -1046,12 +1551,47 @@ private fun Search(
             }
             val emptyAll = !busy && directRange == null &&
                 (!showScripture || (results.isEmpty() && matchingBooks.isEmpty())) &&
-                (!showNotes || matchingNotes.isEmpty()) &&
+                (!showNotes || (matchingNotes.isEmpty() && matchingNotebook.isEmpty())) &&
+                (!showGlossary || matchingGlossary.isEmpty()) &&
+                (!showProphecy || matchingProphecies.isEmpty()) &&
                 (!showPlaces || matchingPlaces.isEmpty()) &&
                 (!showPeople || matchingPeople.isEmpty()) &&
                 (!showTimeline || matchingEvents.isEmpty()) &&
                 (!showThemes || matchingThemes.isEmpty())
             if (emptyAll) item { Text("No matching results.") }
+        }
+    }
+}
+
+@Composable
+private fun RecentHistoryScreen(
+    bible: Scripture,
+    library: StudyLibrary,
+    open: (Address) -> Unit
+) {
+    val recent by produceState<List<Address>?>(null, library) {
+        value = withContext(Dispatchers.IO) { library.recentHistory(25) }
+    }
+    val list = recent
+    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        item {
+            Heading("Recent Reading History")
+            Text(
+                "Your last 25 opened chapters, saved privately on this device.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
+            )
+        }
+        if (list == null) {
+            item { CircularProgressIndicator() }
+        } else if (list.isEmpty()) {
+            item { Text("Chapters you open in the Bible reader will appear here.") }
+        } else {
+            items(list, key = { "${it.book}:${it.chapter}" }) { addr ->
+                val era = bookChronology(addr.book)?.era?.title.orEmpty()
+                Entry(bible.label(addr), era) { open(addr) }
+            }
         }
     }
 }
@@ -1092,9 +1632,11 @@ private fun Library(
     LazyColumn(contentPadding = PaddingValues(20.dp)) {
         item {
             Heading("Library")
-            Entry("Reading Plans", "Follow a schedule and track your progress") { section("plans") }
-            Entry("Research Collections", "Organize, rename, and export saved passages") { section("collections") }
-            Entry("Backup & Restore", "Export or import notes, bookmarks, collections, and plans as JSON") {
+            Entry("Study Notebook", "Sermon notes, reflections, and saved AI answers with auto-linked verses") { section("notebook") }
+            Entry("Reading Plans", "Chronological 66-book plan, Gospel harmony, and daily schedules") { section("plans") }
+            Entry("Recent History", "Jump back to your recently read passages") { section("history") }
+            Entry("Research Collections", "Organize, rename, and export saved passages & study trails") { section("collections") }
+            Entry("Backup & Restore", "Export or import highlights, notebook, collections, and plans as JSON") {
                 backupStatus = null
                 backupOpen = true
             }
@@ -1105,8 +1647,23 @@ private fun Library(
             }
             if (visible.isEmpty()) Text("Bookmark, highlight, or annotate a verse from the Bible reader.", Modifier.padding(top = 8.dp))
         }
-        items(visible, key = { "${it.address.book}:${it.address.chapter}:${it.address.verse}" }) {
-            Entry(bible.label(it.address), it.note.ifBlank { previews[it.address].orEmpty() }) { open(it.address) }
+        items(visible, key = { "${it.address.book}:${it.address.chapter}:${it.address.verse}" }) { item ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button) { open(item.address) }
+                    .padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (item.highlighted) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(HighlightColor.fromId(item.highlightColor).swatch))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(bible.label(item.address), style = MaterialTheme.typography.titleMedium)
+                    val sub = item.note.ifBlank { previews[item.address].orEmpty() }
+                    if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            HorizontalDivider()
         }
     }
 
@@ -1117,7 +1674,7 @@ private fun Library(
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Export your local bookmarks, highlights, notes, collections, saved places, and reading plans as portable JSON.",
+                        "Export your local bookmarks, highlights, notebook, verse notes, collections, saved places, and reading plans as portable JSON.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
