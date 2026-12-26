@@ -345,15 +345,44 @@ private fun Atlas(bible: Scripture, library: StudyLibrary) {
                         Tab.EXPLORE -> exploreState.SaveableStateProvider(page) {
                             Explore(page, bible, { show(Tab.EXPLORE, it) }, ::openCanonical, ::back)
                         }
-                        Tab.STUDY -> Search(
-                            bible = bible,
-                            translation = translation,
-                            saved = saved,
-                            openSaved = ::openCanonical,
-                            open = { open(it) },
-                            compareRange = { range -> openCompare(canonicalComparisonAddress(range.start, translation), range.endVerse) },
-                            explore = { route -> show(Tab.EXPLORE, route) }
-                        )
+                        Tab.STUDY -> Column(Modifier.fillMaxSize()) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = page != "guide",
+                                    onClick = { page = "" },
+                                    label = { Text("Universal Search") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilterChip(
+                                    selected = page == "guide",
+                                    onClick = { page = "guide" },
+                                    label = { Text("AI Study Guide") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (page == "guide") {
+                                StudyAssistantScreen(
+                                    bible = bible,
+                                    translation = translation,
+                                    currentAddress = address,
+                                    openVerse = ::openCanonical,
+                                    explore = { route -> show(Tab.EXPLORE, route) }
+                                )
+                            } else {
+                                Search(
+                                    bible = bible,
+                                    translation = translation,
+                                    saved = saved,
+                                    openSaved = ::openCanonical,
+                                    open = { open(it) },
+                                    compareRange = { range -> openCompare(canonicalComparisonAddress(range.start, translation), range.endVerse) },
+                                    explore = { route -> show(Tab.EXPLORE, route) }
+                                )
+                            }
+                        }
                         Tab.LIBRARY -> when (page) {
                             "plans" -> ReadingPlans(bible, ::openCanonical)
                             "collections" -> Collections(bible, library, saved, ::openCanonical)

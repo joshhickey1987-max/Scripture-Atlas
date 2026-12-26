@@ -103,4 +103,23 @@ class UpgradeTest {
         assertTrue(prompt.contains("Ezra, Zechariah"))
         assertTrue(prompt.contains("Ezra 5:1"))
     }
+
+    @Test fun mercatorProjectionRoundTripsAndCentersJerusalem() {
+        val jerusalem = Offset(35.234167f, 31.776667f)
+        val viewport = Size(800f, 600f)
+        val projected = mercatorPoint(jerusalem, jerusalem, viewport, 5f)
+        assertEquals(400f, projected.x, 0.01f)
+        assertEquals(300f, projected.y, 0.01f)
+        assertEquals(jerusalem.x.toDouble(), mercatorXToLon(lonToMercatorX(jerusalem.x.toDouble())), 1e-4)
+        assertEquals(jerusalem.y.toDouble(), mercatorYToLat(latToMercatorY(jerusalem.y.toDouble())), 1e-4)
+    }
+
+    @Test fun studyRagExtractsKeywordsAndEmbeddedReferences() {
+        val keywords = extractStudyKeywords("How do Haggai and Ezra line up during the exile?")
+        assertTrue("haggai" in keywords && "ezra" in keywords && "exile" in keywords)
+        assertFalse("how" in keywords || "the" in keywords)
+        val parser = ReferenceParser(listOf(Book(27, "Daniel", "Dan", 12), Book(43, "John", "John", 21)))
+        assertEquals(VerseRange(Address(27, 7, 13), null), findEmbeddedReference("What does Daniel 7:13 mean?", parser))
+        assertEquals(VerseRange(Address(43, 3, 16), 18), findEmbeddedReference("Explain John 3:16-18 please", parser))
+    }
 }

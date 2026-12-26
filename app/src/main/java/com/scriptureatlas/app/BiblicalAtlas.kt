@@ -23,7 +23,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathFillType
@@ -55,6 +54,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.pow
 
 internal data class AtlasPlace(
     val id: String,
@@ -161,7 +161,7 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
             AtlasLayer.entries.find { it.name == prefs.getString("layer", null) } ?: AtlasLayer.HYBRID
         )
     }
-    var parchmentBlend by rememberSaveable { mutableFloatStateOf(0.22f) }
+    var parchmentBlend by rememberSaveable { mutableFloatStateOf(0.20f) }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("All") }
     var journeyId by rememberSaveable { mutableStateOf(atlasJourneys.firstOrNull { it.id == destination }?.id) }
@@ -181,6 +181,7 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
     var tileVersion by remember { mutableIntStateOf(0) }
     var tilesOffline by remember { mutableStateOf(false) }
     val places = data?.places.orEmpty()
+    val useMercator = layer != AtlasLayer.PARCHMENT
 
     fun select(place: AtlasPlace, level: Float = 5f) {
         keyboard?.hide()
@@ -198,7 +199,6 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
         }
     }
 
-    // Animated stop-to-stop fly-through when Tour is playing
     LaunchedEffect(touring, journeyId, places) {
         if (!touring || stops.isEmpty() || places.isEmpty()) return@LaunchedEffect
         while (touring) {
@@ -221,11 +221,7 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
                 }
             }
             delay(3000)
-            if (stop < stops.lastIndex) {
-                stop++
-            } else {
-                touring = false
-            }
+            if (stop < stops.lastIndex) stop++ else touring = false
         }
     }
 
@@ -235,41 +231,45 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
         else visibleMapTiles(focus, viewport, zoom)
     }
 
+    // Decoupled tile fetcher: does NOT cancel in-flight tile downloads on every pan/zoom frame.
     LaunchedEffect(neededTiles, layer) {
         if (layer == AtlasLayer.PARCHMENT || neededTiles.isEmpty()) {
             tilesOffline = false
             return@LaunchedEffect
         }
-        delay(80)
-        var anyFailed = false
-        var anyLoaded = false
-        for (key in neededTiles) {
-            if (AtlasTileCache.peek(key) != null) {
-                anyLoaded = true
-                continue
-            }
-            launch {
+        val missing = neededTiles.filter { AtlasTileCache.peek(it) == null && !AtlasTileCache.isInFlight(it) }
+        if (missing.isEmpty()) return@LaunchedEffect
+        delay(60)
+        for (key in missing) {
+            scope.launch {
                 val bmp = AtlasTileCache.load(context, key)
                 if (bmp != null) {
-                    anyLoaded = true
                     tilesOffline = false
                     tileVersion++
                 } else {
-                    anyFailed = true
-                    if (!anyLoaded) tilesOffline = true
+                    val anyCached = neededTiles.any { AtlasTileCache.peekWithParentFallback(it) != null }
+                    if (!anyCached) tilesOffline = true
                 }
             }
         }
-        if (anyFailed && !anyLoaded) tilesOffline = true
     }
 
     val transform = rememberTransformableState { change, drag, _ ->
         touring = false
-        val scale = atlasScale(viewport, zoom).coerceAtLeast(.001f)
-        lon = (lon - drag.x / (.84f * scale)).coerceIn(-12f, 57f)
-        lat = (lat + drag.y / scale).coerceIn(15f, 52f)
+        if (useMercator) {
+            val world = mercatorWorldPixels(viewport, zoom).toDouble().coerceAtLeast(256.0)
+            val nextMx = (lonToMercatorX(lon.toDouble()) - drag.x / world).coerceIn(lonToMercatorX(-12.0), lonToMercatorX(57.0))
+            val nextMy = (latToMercatorY(lat.toDouble()) - drag.y / world).coerceIn(latToMercatorY(52.0), latToMercatorY(15.0))
+            lon = mercatorXToLon(nextMx).toFloat()
+            lat = mercatorYToLat(nextMy).toFloat()
+        } else {
+            val scale = atlasScale(viewport, zoom).coerceAtLeast(.001f)
+            lon = (lon - drag.x / (.84f * scale)).coerceIn(-12f, 57f)
+            lat = (lat + drag.y / scale).coerceIn(15f, 52f)
+        }
         zoom = (zoom * change).coerceIn(1f, 18f)
     }
+
     val matching = remember(places, filter, query, saved) {
         val q = query.trim()
         places.filter { place ->
@@ -293,6 +293,22 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
                     ring.forEachIndexed { i, point ->
                         if (i == 0) moveTo(point.x * .84f, -point.y)
                         else lineTo(point.x * .84f, -point.y)
+                    }
+                    close()
+                }
+            }
+        }
+    }
+    // Precomputed Web Mercator land polygons in [0..1] world space for pixel-exact alignment over Sentinel-2 tiles
+    val mercatorLandPaths = remember(data) {
+        data?.land.orEmpty().map { polygon ->
+            Path().apply {
+                fillType = PathFillType.EvenOdd
+                for (ring in polygon) {
+                    ring.forEachIndexed { i, point ->
+                        val mx = lonToMercatorX(point.x.toDouble()).toFloat()
+                        val my = latToMercatorY(point.y.toDouble()).toFloat()
+                        if (i == 0) moveTo(mx, my) else lineTo(mx, my)
                     }
                     close()
                 }
@@ -387,16 +403,14 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
                 val density = LocalDensity.current
                 val clusterRadius = with(density) { maxOf(12.dp.toPx(), 12.sp.toPx()) }
                 val markerSpacing = 2 * clusterRadius + with(density) { 6.dp.toPx() }
-                val clusters = remember(markers, focus, viewport, zoom, markerSpacing, selectedId) {
-                    markerClusters(markers, focus, viewport, zoom, markerSpacing, selectedId)
-                }
-                val renderedTiles: List<Pair<MapTileKey, ImageBitmap>> = remember(neededTiles, tileVersion) {
-                    neededTiles.mapNotNull { key -> AtlasTileCache.peek(key)?.let { key to it } }
+                val clusters = remember(markers, focus, viewport, zoom, markerSpacing, selectedId, useMercator) {
+                    if (useMercator) mercatorMarkerClusters(markers, focus, viewport, zoom, markerSpacing, selectedId)
+                    else markerClusters(markers, focus, viewport, zoom, markerSpacing, selectedId)
                 }
                 val mapDescription = "Interactive Biblical Atlas in ${layer.label} view showing ${markers.size} place identifications. Use the searchable list below to select any place."
                 Box(Modifier.fillMaxWidth().height(380.dp).clip(RoundedCornerShape(18.dp))) {
                     Canvas(
-                        Modifier.fillMaxSize().background(Color(0xFF143444))
+                        Modifier.fillMaxSize().background(Color(0xFF0E2938))
                             .semantics { contentDescription = mapDescription }
                             .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
                             .pointerInput(clusters, journeyId, zoom) {
@@ -417,52 +431,76 @@ internal fun BiblicalAtlas(bible: Scripture, destination: String?, open: (Addres
                                 }
                             }.transformable(transform, canPan = { zoom > 1f || abs(it.x) > abs(it.y) })
                     ) {
-                        val scale = atlasScale(size, zoom)
-                        // Always draw Parchment vector land as immediate offline base
-                        withTransform({
-                            translate(size.width / 2f - focus.x * .84f * scale, size.height / 2f + focus.y * scale)
-                            scale(scale, scale, pivot = Offset.Zero)
-                        }) {
-                            for (shape in landPaths) drawPath(shape, Color(0xFFCBB78A))
-                        }
+                        // Trigger redraw when tile cache updates
+                        val redrawTrigger = tileVersion
+                        if (redrawTrigger < 0) return@Canvas
 
-                        // Draw Aerial Sentinel-2 satellite imagery when in Aerial or Hybrid mode
-                        if (layer != AtlasLayer.PARCHMENT) {
-                            for ((key, bitmap) in renderedTiles) {
-                                val b = tileBounds(key)
-                                val topLeft = atlasPoint(Offset(b.westLon, b.northLat), focus, size, zoom)
-                                val bottomRight = atlasPoint(Offset(b.eastLon, b.southLat), focus, size, zoom)
-                                val dstW = ceil(bottomRight.x - topLeft.x).toInt().coerceAtLeast(1) + 1
-                                val dstH = ceil(bottomRight.y - topLeft.y).toInt().coerceAtLeast(1) + 1
+                        if (!useMercator) {
+                            val scale = atlasScale(size, zoom)
+                            withTransform({
+                                translate(size.width / 2f - focus.x * .84f * scale, size.height / 2f + focus.y * scale)
+                                scale(scale, scale, pivot = Offset.Zero)
+                            }) {
+                                for (shape in landPaths) drawPath(shape, Color(0xFFCBB78A))
+                            }
+                        } else {
+                            val world = mercatorWorldPixels(size, zoom)
+                            val originX = (size.width / 2f - lonToMercatorX(focus.x.toDouble()) * world).toFloat()
+                            val originY = (size.height / 2f - latToMercatorY(focus.y.toDouble()) * world).toFloat()
+
+                            // Instant offline vector land base in exact Web Mercator coordinates
+                            withTransform({
+                                translate(originX, originY)
+                                scale(world, world, pivot = Offset.Zero)
+                            }) {
+                                for (shape in mercatorLandPaths) drawPath(shape, Color(0xFFCBB78A))
+                            }
+
+                            // Crisp Web Mercator satellite tiles with seamless parent-tile fallback
+                            for (key in neededTiles) {
+                                val resolved = AtlasTileCache.peekWithParentFallback(key) ?: continue
+                                val n = 2.0.pow(key.z).toFloat()
+                                val tileSize = world / n
+                                val left = originX + key.x * tileSize
+                                val top = originY + key.y * tileSize
+                                val dstW = ceil(tileSize).toInt().coerceAtLeast(1) + 1
+                                val dstH = ceil(tileSize).toInt().coerceAtLeast(1) + 1
                                 drawImage(
-                                    image = bitmap,
-                                    dstOffset = IntOffset(floor(topLeft.x).toInt(), floor(topLeft.y).toInt()),
+                                    image = resolved.bitmap,
+                                    srcOffset = resolved.srcOffset,
+                                    srcSize = resolved.srcSize,
+                                    dstOffset = IntOffset(floor(left).toInt(), floor(top).toInt()),
                                     dstSize = IntSize(dstW, dstH)
                                 )
                             }
-                            // Hybrid "Then & Now" parchment land overlay + coast outline
+
+                            // Hybrid "Then & Now" parchment blend overlay aligned pixel-for-pixel in Web Mercator
                             if (layer == AtlasLayer.HYBRID && parchmentBlend > 0.01f) {
                                 withTransform({
-                                    translate(size.width / 2f - focus.x * .84f * scale, size.height / 2f + focus.y * scale)
-                                    scale(scale, scale, pivot = Offset.Zero)
+                                    translate(originX, originY)
+                                    scale(world, world, pivot = Offset.Zero)
                                 }) {
-                                    for (shape in landPaths) {
+                                    for (shape in mercatorLandPaths) {
                                         drawPath(shape, Color(0xFFD6C296).copy(alpha = parchmentBlend))
                                         drawPath(
                                             shape,
                                             atlasGold.copy(alpha = (parchmentBlend + 0.25f).coerceAtMost(0.8f)),
-                                            style = Stroke(width = (1.2f / scale).coerceAtLeast(0.02f))
+                                            style = Stroke(width = (1.2f / world).coerceAtLeast(0.00005f))
                                         )
                                     }
                                 }
                             }
                         }
 
+                        fun project(coord: Offset): Offset =
+                            if (useMercator) mercatorPoint(coord, focus, size, zoom)
+                            else atlasPoint(coord, focus, size, zoom)
+
                         if (journey) for ((a, b) in journeyPlaces.zipWithNext()) {
                             drawLine(
                                 Color(0xFFAA6548),
-                                atlasPoint(a.coordinate, focus, size, zoom),
-                                atlasPoint(b.coordinate, focus, size, zoom),
+                                project(a.coordinate),
+                                project(b.coordinate),
                                 3.dp.toPx(),
                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(), 5.dp.toPx()))
                             )
@@ -633,11 +671,30 @@ internal fun markerClusters(
     zoom: Float,
     spacing: Float,
     selected: String?
+): List<MapCluster> = clusterProjected(places, spacing, selected) { place ->
+    atlasPoint(place.coordinate, focus, size, zoom)
+}.filter { it.point.x in 0f..size.width && it.point.y in 0f..size.height }
+
+internal fun mercatorMarkerClusters(
+    places: List<AtlasPlace>,
+    focus: Offset,
+    size: Size,
+    zoom: Float,
+    spacing: Float,
+    selected: String?
+): List<MapCluster> = clusterProjected(places, spacing, selected) { place ->
+    mercatorPoint(place.coordinate, focus, size, zoom)
+}.filter { it.point.x in 0f..size.width && it.point.y in 0f..size.height }
+
+private fun clusterProjected(
+    places: List<AtlasPlace>,
+    spacing: Float,
+    selected: String?,
+    project: (AtlasPlace) -> Offset
 ): List<MapCluster> {
     val clusters = mutableListOf<MapCluster>()
     for (place in places.sortedBy { it.id != selected }) {
-        val point = atlasPoint(place.coordinate, focus, size, zoom)
-        if (point.x !in 0f..size.width || point.y !in 0f..size.height) continue
+        val point = project(place)
         val nearest = clusters.minByOrNull { (it.point - point).getDistanceSquared() }
         if (nearest != null && (nearest.point - point).getDistanceSquared() < spacing * spacing) {
             nearest.places.add(place)
